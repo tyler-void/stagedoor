@@ -3,7 +3,14 @@
 
 import type { Api } from "./api.ts";
 import { flagNames, INTENTS, type IntentName, intentStates, isIntentName, withIntent } from "./flags.ts";
+import { UsageError } from "./errors.ts";
 import { imageDataUri } from "./image.ts";
+import { parsePermissions } from "./permissions.ts";
+import { ROLE_COMMANDS } from "./roles.ts";
+import { SERVER_COMMANDS } from "./server.ts";
+
+export { UsageError };
+export { PERMISSIONS, parsePermissions } from "./permissions.ts";
 
 export interface OptionSpec {
   type: "string" | "boolean";
@@ -97,40 +104,6 @@ async function findEmoji(ctx: Context, name: string): Promise<{ id: string; name
   const found = list.items.find((e) => e.name === name);
   if (!found) throw new UsageError(`No app emoji named "${name}"`);
   return found;
-}
-
-export class UsageError extends Error {
-  name = "UsageError";
-}
-
-/** Permission names for invite links (a common subset; numbers work too). */
-export const PERMISSIONS: Record<string, bigint> = {
-  Administrator: 1n << 3n,
-  ManageChannels: 1n << 4n,
-  AddReactions: 1n << 6n,
-  ViewChannel: 1n << 10n,
-  SendMessages: 1n << 11n,
-  ManageMessages: 1n << 13n,
-  EmbedLinks: 1n << 14n,
-  AttachFiles: 1n << 15n,
-  ReadMessageHistory: 1n << 16n,
-  MentionEveryone: 1n << 17n,
-  UseExternalEmojis: 1n << 18n,
-  Connect: 1n << 20n,
-  Speak: 1n << 21n,
-  ManageRoles: 1n << 28n,
-  SendMessagesInThreads: 1n << 38n,
-};
-
-export function parsePermissions(value: string): bigint {
-  if (/^\d+$/.test(value)) return BigInt(value);
-  let total = 0n;
-  for (const name of value.split(",").map((s) => s.trim()).filter(Boolean)) {
-    const bit = PERMISSIONS[name];
-    if (bit === undefined) throw new UsageError(`Unknown permission "${name}"; use a number or ${Object.keys(PERMISSIONS).join(", ")}`);
-    total |= bit;
-  }
-  return total;
 }
 
 export const COMMANDS: Command[] = [
@@ -374,4 +347,6 @@ export const COMMANDS: Command[] = [
       return { text: url, data: { url } };
     },
   },
+  ...SERVER_COMMANDS,
+  ...ROLE_COMMANDS,
 ];

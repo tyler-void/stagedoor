@@ -79,16 +79,16 @@ export function describe() {
 }
 
 function usage(): string {
-  const rows = COMMANDS.map((c) => `  ${[...c.path, ...(c.args ?? []).map((a) => `<${a.name}>`)].join(" ").padEnd(34)} ${c.summary}`);
+  const rows = COMMANDS.map((c) => `  ${[...c.path, ...(c.args ?? []).map((a) => `<${a.name}>`)].join(" ").padEnd(42)} ${c.summary}`);
   return [
     "stagedoor: the Discord Developer Portal from the terminal",
     "",
     "Commands:",
     ...rows,
-    `  ${"describe".padEnd(34)} Every command, its arguments and options, as JSON (for agents)`,
+    `  ${"describe".padEnd(42)} Every command, its arguments and options, as JSON (for agents)`,
     "",
     "Options:",
-    ...Object.entries(GLOBAL_OPTIONS).map(([k, v]) => `  --${k.padEnd(32)} ${v.description}`),
+    ...Object.entries(GLOBAL_OPTIONS).map(([k, v]) => `  --${k.padEnd(40)} ${v.description}`),
     "",
     "`stagedoor help <command>` shows a command's own options.",
   ].join("\n");

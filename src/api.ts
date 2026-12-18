@@ -34,6 +34,8 @@ export interface Api {
 }
 
 const MAX_RATE_LIMIT_WAIT_MS = 60_000;
+// Renaming a whole server's members runs into Discord's per-route limits more than once.
+const MAX_RATE_LIMIT_RETRIES = 5;
 
 export function createApi(options: ApiOptions): Api {
   const fetchFn = options.fetch ?? ((url, init) => fetch(url, init));
@@ -60,7 +62,7 @@ export function createApi(options: ApiOptions): Api {
         } catch {
           data = null;
         }
-        if (res.status === 429 && attempt < 2) {
+        if (res.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
           const seconds = Number((data as { retry_after?: unknown } | null)?.retry_after ?? res.headers.get("retry-after") ?? 1);
           const ms = Math.ceil((Number.isFinite(seconds) ? seconds : 1) * 1000);
           if (ms <= MAX_RATE_LIMIT_WAIT_MS) {
@@ -86,7 +88,9 @@ function toError(status: number, data: unknown, method: string, path: string): D
         ? " (the bot isn't allowed to do this)"
         : status === 404
           ? " (not found: check the ID or name)"
-          : "";
+          : status === 429
+            ? " (rate limited for longer than stagedoor waits: try again later)"
+            : "";
   return new DiscordApiError(status, code, `${method} ${path} failed: ${message}${code !== null ? ` [${code}]` : ""}${hint}`, flattenErrors(d.errors));
 }
 

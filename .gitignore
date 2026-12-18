@@ -1,3 +1,5 @@
 node_modules/
 .env
 .env.*
+# server backups and layouts hold member IDs and names
+stagedoor-backup-*.json

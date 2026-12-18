@@ -18,6 +18,7 @@ function fakeDiscord(over: { flags?: number; failNext?: { status: number; body: 
     app: { id: APP_ID, name: "daily-drip", description: "", tags: [] as string[], flags: over.flags ?? FLAGS.APPLICATION_COMMAND_BADGE!, bot_public: false, approximate_guild_count: 1 },
     commands: [{ id: "c1", application_id: APP_ID, version: "v", name: "shop", description: "Show today's shop", type: 1 }],
     emojis: [{ id: "e1", name: "vp", animated: false }],
+    server: undefined as ReturnType<typeof serverState> | undefined,
   };
   const requests: { method: string; path: string; body: any; auth: string }[] = [];
   let failNext = over.failNext;
@@ -47,9 +48,115 @@ function fakeDiscord(over: { flags?: number; failNext?: { status: number; body: 
     if (m === `GET /applications/${APP_ID}/emojis`) return Response.json({ items: state.emojis });
     if (m === `POST /applications/${APP_ID}/emojis`) return Response.json({ id: "e2", name: body.name, animated: false });
     if (m.startsWith(`DELETE /applications/${APP_ID}/emojis/`)) return new Response(null, { status: 204 });
+    const server = serverRoute(state, m, body);
+    if (server) return server;
     return Response.json({ message: "Unknown route", code: 0 }, { status: 404 });
   };
   return { state, requests, fetch };
+}
+
+const GUILD_ID = "900000000000000001";
+const OWNER = "100000000000000001";
+const FRIEND = "100000000000000002";
+const BOSS = "100000000000000003"; // a role above the bot's: Discord refuses to rename them
+const GAMERS = "300000000000000001";
+const MODS = "300000000000000002";
+const BOT_ROLE = "300000000000000003";
+
+/** One server: owner, a friend, someone the bot can't touch, and the bot; a category with two channels. */
+function serverState() {
+  return {
+    guild: { id: GUILD_ID, name: "the lads", owner_id: OWNER, approximate_member_count: 4 },
+    members: [
+      { user: { id: OWNER, username: "tyler" }, nick: null as string | null, roles: [] as string[], joined_at: "2024-01-01T00:00:00Z" },
+      { user: { id: FRIEND, username: "sam", global_name: "Sammy" }, nick: "sam the man" as string | null, roles: [GAMERS], joined_at: "2024-01-01T00:00:00Z" },
+      { user: { id: BOSS, username: "alex" }, nick: null as string | null, roles: [MODS], joined_at: "2024-01-01T00:00:00Z" },
+      { user: { id: APP_ID, username: "daily-drip", bot: true }, nick: null as string | null, roles: [BOT_ROLE], joined_at: "2024-01-01T00:00:00Z" },
+    ],
+    roles: [
+      { id: GUILD_ID, name: "@everyone", color: 0, permissions: "3072", position: 0, hoist: false, mentionable: false, managed: false },
+      { id: GAMERS, name: "Gamers", color: 0, permissions: "0", position: 1, hoist: false, mentionable: false, managed: false },
+      { id: MODS, name: "Mods", color: 0xff0000, permissions: "8198", position: 2, hoist: true, mentionable: false, managed: false },
+      { id: BOT_ROLE, name: "daily-drip", color: 0, permissions: "8", position: 3, hoist: false, mentionable: false, managed: true },
+    ],
+    // What search finds: sam wrote 2 days ago, alex 100 days ago, tyler never.
+    lastMessage: { [FRIEND]: { days: 2, count: 50 }, [BOSS]: { days: 100, count: 3 } } as Record<string, { days: number; count: number }>,
+    channels: [
+      { id: "200000000000000001", name: "Text Channels", type: 4, parent_id: null as string | null, position: 0 },
+      { id: "200000000000000002", name: "general", type: 0, parent_id: "200000000000000001" as string | null, position: 0 },
+      { id: "200000000000000003", name: "memes", type: 0, parent_id: "200000000000000001" as string | null, position: 1 },
+    ],
+  };
+}
+
+function serverRoute(state: { server?: ReturnType<typeof serverState> }, m: string, body: any): Response | null {
+  const s = (state.server ??= serverState());
+  if (m === "GET /users/@me/guilds?limit=200") return Response.json([{ id: GUILD_ID, name: s.guild.name, owner: false }]);
+  if (m === `GET /guilds/${GUILD_ID}?with_counts=true`) return Response.json(s.guild);
+  if (m === `GET /guilds/${GUILD_ID}/members?limit=1000&after=0`) return Response.json(s.members);
+  if (m === `GET /guilds/${GUILD_ID}/channels`) return Response.json(s.channels);
+  const nick = m.match(/^PATCH \/guilds\/\d+\/members\/(\d+|@me)$/);
+  if (nick) {
+    const id = nick[1] === "@me" ? APP_ID : nick[1];
+    if (id === BOSS || id === OWNER) return Response.json({ message: "Missing Permissions", code: 50013 }, { status: 403 });
+    const member = s.members.find((x) => x.user.id === id)!;
+    if ("nick" in body) member.nick = body.nick;
+    if (body.roles) member.roles = body.roles;
+    return Response.json(member);
+  }
+  if (m === `GET /guilds/${GUILD_ID}/roles`) return Response.json(s.roles);
+  if (m === `POST /guilds/${GUILD_ID}/roles`) {
+    const r = { id: `30000000000000010${s.roles.length}`, color: 0, permissions: "0", position: 1, hoist: false, mentionable: false, managed: false, ...body };
+    s.roles.push(r);
+    return Response.json(r);
+  }
+  if (m === `PATCH /guilds/${GUILD_ID}/roles`) {
+    for (const e of body) s.roles.find((r) => r.id === e.id)!.position = e.position;
+    return Response.json(s.roles);
+  }
+  const role = m.match(/^(PATCH|DELETE) \/guilds\/\d+\/roles\/(\d+)$/);
+  if (role) {
+    const r = s.roles.find((x) => x.id === role[2])!;
+    if (role[1] === "DELETE") {
+      s.roles = s.roles.filter((x) => x !== r);
+      return new Response(null, { status: 204 });
+    }
+    Object.assign(r, body);
+    return Response.json(r);
+  }
+  const grant = m.match(/^(PUT|DELETE) \/guilds\/\d+\/members\/(\d+)\/roles\/(\d+)$/);
+  if (grant) {
+    if (grant[3] === MODS) return Response.json({ message: "Missing Permissions", code: 50013 }, { status: 403 });
+    const member = s.members.find((x) => x.user.id === grant[2])!;
+    member.roles = grant[1] === "PUT" ? [...member.roles, grant[3]!] : member.roles.filter((r) => r !== grant[3]);
+    return new Response(null, { status: 204 });
+  }
+  const search = m.match(/^GET \/guilds\/\d+\/messages\/search\?author_id=(\d+)&/);
+  if (search) {
+    const found = s.lastMessage[search[1]!];
+    return Response.json({
+      doing_deep_historical_index: false,
+      total_results: found?.count ?? 0,
+      messages: found ? [[{ timestamp: new Date(Date.now() - found.days * 86_400_000).toISOString() }]] : [],
+    });
+  }
+  if (m === `POST /guilds/${GUILD_ID}/channels`) {
+    const c = { id: `20000000000000010${s.channels.length}`, parent_id: null, position: 0, ...body };
+    s.channels.push(c);
+    return Response.json(c);
+  }
+  if (m === `PATCH /guilds/${GUILD_ID}/channels`) {
+    if (body.filter((e: any) => "parent_id" in e).length > 1) return Response.json({ message: "Only one channel can have a parent_id modified at a time", code: 40009 }, { status: 400 });
+    for (const e of body) Object.assign(s.channels.find((c) => c.id === e.id)!, e);
+    return new Response(null, { status: 204 });
+  }
+  const rename = m.match(/^PATCH \/channels\/(\d+)$/);
+  if (rename) {
+    const c = s.channels.find((x) => x.id === rename[1])!;
+    c.name = body.name;
+    return Response.json(c);
+  }
+  return null;
 }
 
 async function run(argv: string[], d = fakeDiscord(), env: Record<string, string> = { DISCORD_BOT_TOKEN: TOKEN }) {
@@ -185,4 +292,150 @@ test("helpers: args, command lookup, flags, images, dotenv, nested errors", () =
   expect(sniffImage(new Uint8Array([1, 2, 3, 4]))).toBeNull();
   expect(readDotenv("export A=1\nB='two'\n# C=3\n")).toEqual({ A: "1", B: "two" });
   expect(flattenErrors({ tags: { "0": { _errors: [{ message: "Too long" }] } } })).toEqual(["tags.0: Too long"]);
+});
+
+test("server nick-all: renames everyone it may, skips the owner, bots and higher roles, and the backup undoes it", async () => {
+  const d = fakeDiscord();
+  expect((await run(["server", "nick-all", "oke"], d)).code).toBe(3); // overwrites: needs --yes
+  expect(d.requests.filter((q) => q.method !== "GET")).toHaveLength(0);
+
+  const dir = await mkdtemp(join(tmpdir(), "stagedoor-"));
+  const backup = join(dir, "nicks.json");
+  const r = await run(["server", "nick-all", "oke", "--yes", "--backup", backup, "--json"], d);
+  expect(r.code).toBe(0);
+  const data = JSON.parse(r.out).data;
+  expect(data.changed).toEqual(["sam"]);
+  expect(data.skipped.map((s: any) => s.target)).toEqual(["tyler", "alex"]);
+  expect(data.skipped[0].reason).toContain("owner");
+  expect(d.requests.some((q) => q.path === `/guilds/${GUILD_ID}/members/${OWNER}` && q.method === "PATCH")).toBe(false);
+  expect(d.state.server!.members.map((m) => m.nick)).toEqual([null, "oke", null, null]);
+
+  const saved = JSON.parse(await Bun.file(backup).text());
+  expect(saved.guild.id).toBe(GUILD_ID);
+  expect(saved.members.find((m: any) => m.id === FRIEND).nick).toBe("sam the man");
+  // The backup names its server, so the undo needs no --guild.
+  const undo = await run(["server", "import", backup, "--yes"], d);
+  expect(undo.code).toBe(0);
+  expect(undo.out).toContain("sam: oke → sam the man");
+  expect(d.state.server!.members[1]!.nick).toBe("sam the man");
+});
+
+test("server nick: finds a member by display name; --except and --dry-run leave people alone", async () => {
+  const d = fakeDiscord();
+  const one = await run(["server", "nick", "Sammy", "oke"], d);
+  expect(one.out).toBe("Set sam's nickname: sam the man → oke");
+  expect(d.requests.at(-1)).toMatchObject({ method: "PATCH", path: `/guilds/${GUILD_ID}/members/${FRIEND}`, body: { nick: "oke" } });
+  expect((await run(["server", "nick", "tyler", "oke"], d)).code).toBe(1); // the owner: Discord would refuse
+  const dry = await run(["server", "nick-all", "none", "--except", "alex", "--dry-run"], d);
+  expect(dry.out).toContain("Would rename 1 member to no nickname: sam");
+  expect(dry.out).toContain(`[dry run] PATCH /guilds/${GUILD_ID}/members/${FRIEND} {"nick":null}`);
+  expect(d.state.server!.members[1]!.nick).toBe("oke");
+});
+
+test("server channels: the sidebar tree; create into a category; move", async () => {
+  const d = fakeDiscord();
+  expect((await run(["server", "channels"], d)).out).toBe(
+    ["TEXT CHANNELS  (200000000000000001, category, position 0)", "  # general  (200000000000000002, text, position 0)", "  # memes  (200000000000000003, text, position 1)"].join("\n"),
+  );
+  await run(["server", "channel", "create", "vc", "--type", "voice", "--category", "text channels"], d);
+  expect(d.requests.at(-1)).toMatchObject({ method: "POST", body: { name: "vc", type: 2, parent_id: "200000000000000001" } });
+  await run(["server", "channel", "move", "#memes", "--category", "none", "--position", "5"], d);
+  expect(d.requests.at(-1)).toMatchObject({ method: "PATCH", path: `/guilds/${GUILD_ID}/channels`, body: [{ id: "200000000000000003", parent_id: null, position: 5 }] });
+  expect((await run(["server", "channel", "create", "x", "--type", "closet"], d)).code).toBe(1);
+});
+
+test("server import: an edited export creates categories first, moves one channel per request, reorders and renames", async () => {
+  const d = fakeDiscord();
+  const exp = JSON.parse((await run(["server", "export", "--json", "--no-members"], d)).out).data;
+  exp.channels.push({ name: "oke zone", type: "category" });
+  const memes = exp.channels.find((c: any) => c.name === "memes");
+  Object.assign(memes, { name: "oke", parent: "oke zone", parent_id: undefined, position: 0 });
+  delete memes.parent_id;
+  const general = exp.channels.find((c: any) => c.name === "general");
+  Object.assign(general, { name: "oke", parent_id: null, position: 3 });
+  const dir = await mkdtemp(join(tmpdir(), "stagedoor-"));
+  const file = join(dir, "layout.json");
+  await writeFile(file, JSON.stringify(exp));
+
+  const r = await run(["server", "import", file, "--yes"], d);
+  expect(r.code).toBe(0);
+  const changes = d.requests.filter((q) => q.method !== "GET").map((q) => `${q.method} ${q.path}`);
+  expect(changes).toEqual([`POST /guilds/${GUILD_ID}/channels`, `PATCH /guilds/${GUILD_ID}/channels`, `PATCH /guilds/${GUILD_ID}/channels`, "PATCH /channels/200000000000000002", "PATCH /channels/200000000000000003"]);
+  const zone = d.state.server!.channels.find((c) => c.name === "oke zone")!;
+  expect(d.state.server!.channels.find((c) => c.id === "200000000000000003")).toMatchObject({ name: "oke", parent_id: zone.id, position: 0 });
+  expect(d.state.server!.channels.find((c) => c.id === "200000000000000002")).toMatchObject({ name: "oke", parent_id: null, position: 3 });
+  expect((await run(["server", "import", file, "--yes"], d)).out).toBe("the lads already matches the file");
+});
+
+test("server members: a 403 says to turn on the Server Members intent; --guild takes a name", async () => {
+  const denied = await run(["server", "members", "--guild", GUILD_ID], fakeDiscord({ failNext: { status: 403, body: { message: "Missing Access", code: 50001 } } }));
+  expect(denied.code).toBe(2);
+  expect(denied.err).toContain("stagedoor intents on members");
+  const ok = await run(["server", "members", "--guild", "The Lads"]);
+  expect(ok.out).toContain(`${FRIEND}  sam  nick: sam the man`);
+  expect((await run(["server", "--guild", "nope"])).code).toBe(1);
+});
+
+test("server roles: highest first, with member counts and the permissions that matter", async () => {
+  const r = await run(["server", "roles"]);
+  expect(r.out.split("\n")[0]).toContain("daily-drip");
+  expect(r.out).toContain("Mods  (300000000000000002)  #ff0000 · 1 members · shown separately\n    KickMembers, BanMembers, ManageMessages");
+  expect(r.out).toContain("@everyone  (900000000000000001)  no color · 4 members");
+  expect(r.out).toContain("Administrator (everything)");
+});
+
+test("server role edit: rename, recolor, and change permissions by adding and removing", async () => {
+  const d = fakeDiscord();
+  const r = await run(["server", "role", "edit", "@mods", "--name", "Moderators", "--color", "#5865F2", "--permissions", "+ModerateMembers,-BanMembers"], d);
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("permissions: +ModerateMembers -BanMembers");
+  const patch = d.requests.at(-1)!;
+  expect(patch).toMatchObject({ method: "PATCH", path: `/guilds/${GUILD_ID}/roles/${MODS}`, body: { name: "Moderators", color: 0x5865f2 } });
+  expect(BigInt(patch.body.permissions)).toBe(2n | 8192n | (1n << 40n));
+  expect((await run(["server", "role", "edit", "mods", "--permissions", "+Kick,-Ban"], d)).code).toBe(1); // unknown names
+  const create = await run(["server", "role", "create", "Members", "--color", "#57F287", "--hoist", "yes"], d);
+  expect(create.d.requests.at(-1)?.body).toEqual({ name: "Members", color: 0x57f287, hoist: true, permissions: "0" });
+});
+
+test("server role add/remove: by member names; remove needs --yes; Discord's refusals are listed", async () => {
+  const d = fakeDiscord();
+  expect((await run(["server", "role", "remove", "Gamers", "sam"], d)).code).toBe(3);
+  const removed = await run(["server", "role", "remove", "Gamers", "sam,tyler", "--yes"], d);
+  expect(removed.out).toContain("Took @Gamers from 1 member: sam");
+  expect(removed.out).toContain("already without it: tyler");
+  expect(d.state.server!.members[1]!.roles).toEqual([]);
+  const added = await run(["server", "role", "add", "Mods", "sam"], d);
+  expect(added.out).toContain("skipped sam: Discord refused");
+  expect((await run(["server", "role", "add", "daily-drip", "sam"], d)).code).toBe(1); // managed by an integration
+});
+
+test("server role move: --above lays the list out again and sends only what changes", async () => {
+  const d = fakeDiscord();
+  await run(["server", "role", "move", "Gamers", "--above", "Mods"], d);
+  expect(d.requests.at(-1)).toMatchObject({ method: "PATCH", path: `/guilds/${GUILD_ID}/roles`, body: [{ id: MODS, position: 1 }, { id: GAMERS, position: 2 }] });
+  expect((await run(["server", "role", "move", "Gamers", "--below", "@everyone"], d)).code).toBe(1);
+});
+
+test("server activity: last message and count per member, quiet ones marked; bots left out", async () => {
+  const r = await run(["server", "activity", "--days", "30", "--json"]);
+  const rows = JSON.parse(r.out).data.members;
+  expect(rows.map((x: any) => [x.username, x.quiet, x.count])).toEqual([["tyler", true, 0], ["alex", true, 3], ["sam", false, 50]]);
+  expect(rows.find((x: any) => x.username === "sam").roles).toEqual(["Gamers"]);
+  expect((await run(["server", "activity", "--role", "Gamers"])).out).toContain("0 of 1 members");
+});
+
+test("server export/import: roles and who has them round-trip, so a backup undoes role changes", async () => {
+  const d = fakeDiscord();
+  const dir = await mkdtemp(join(tmpdir(), "stagedoor-"));
+  const backup = join(dir, "before.json");
+  await run(["server", "export", "--file", backup], d);
+  await run(["server", "role", "edit", "Mods", "--name", "Moderators", "--permissions", "0"], d);
+  await run(["server", "role", "remove", "Gamers", "sam", "--yes"], d);
+  const undo = await run(["server", "import", backup, "--yes"], d);
+  expect(undo.code).toBe(0);
+  expect(undo.out).toContain("role @Moderators: name → Mods, permissions");
+  expect(undo.out).toContain("sam: +@Gamers");
+  expect(d.state.server!.roles.find((r) => r.id === MODS)).toMatchObject({ name: "Mods", permissions: "8198" });
+  expect(d.state.server!.members[1]!.roles).toEqual([GAMERS]);
+  expect((await run(["server", "import", backup, "--yes"], d)).out).toContain("already matches");
 });
