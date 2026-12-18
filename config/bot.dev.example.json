@@ -1,0 +1,25 @@
+{
+  "$comment": "A test bot's settings: copy to config/bot.json and put in the server's ID and your test channel's ID. onlyChannels fences the bot into that channel: it answers and listens only there, and whatever would act on the rest of the server (role changes, voice rooms, voice tracking, greetings, posts elsewhere) stays off even if you turn it on here. Commands get the prefix: /dev-ask, /dev-beans...",
+  "guildId": "100000000000000000",
+  "timeZone": "Asia/Ho_Chi_Minh",
+  "commandPrefix": "dev-",
+  "onlyChannels": ["100000000000000099"],
+
+  "beans": { "enabled": true },
+  "achievements": { "enabled": true, "channelId": "100000000000000099" },
+  "order": {
+    "enabled": true,
+    "menu": {
+      "☕ Cà phê sữa đá": ["🧊 One cà phê sữa đá for {for}, from the test kitchen."],
+      "🧋 Trà sữa": ["🧋 A test trà sữa for {for}. Topping count: experimental."]
+    }
+  },
+  "wrapped": { "enabled": true, "channelId": "100000000000000099", "weekday": 0, "hour": 21 },
+  "evening": { "enabled": true, "channelId": "100000000000000099", "hour": 20, "prompts": ["What should this bot do next?"] },
+
+  "ai": {
+    "$comment": "Needs your own Anthropic API key in MINI_MONSTER_ANTHROPIC_API_KEY; switch it on once you have one. The index then holds only your test channel's messages.",
+    "enabled": false,
+    "dailyBudgetUsd": 0.2
+  }
+}

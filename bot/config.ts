@@ -8,6 +8,13 @@ import type { Rank } from "./logic.ts";
 export interface BotConfig {
   guildId: string;
   timeZone: string;
+  /** Put before every slash command's name, e.g. "dev-" for a test bot: /dev-ask next to the real /ask. */
+  commandPrefix: string;
+  /**
+   * A test bot's fence: when set, the bot answers and listens only in these channels (and their
+   * threads), and everything that acts on the rest of the server is switched off (see scopeToChannels).
+   */
+  onlyChannels: string[];
   voice: { enabled: boolean; minHumans: number; ignoreChannels: string[] };
   beans: {
     enabled: boolean;
@@ -54,6 +61,8 @@ export interface BotConfig {
 const DEFAULTS: BotConfig = {
   guildId: "",
   timeZone: "UTC",
+  commandPrefix: "",
+  onlyChannels: [],
   voice: { enabled: false, minHumans: 2, ignoreChannels: [] },
   beans: {
     enabled: false,
@@ -103,7 +112,7 @@ function merge(base: unknown, over: unknown): unknown {
 }
 
 /** Fills defaults in and checks what each enabled feature needs; throws with every problem at once. */
-export function parseConfig(input: unknown): BotConfig {
+export function parseConfig(input: unknown, options: { scope?: boolean } = {}): BotConfig {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("the config must be a JSON object");
   const raw = input as Record<string, any>;
   for (const key of Object.keys(raw)) if (!key.startsWith("$") && !(key in DEFAULTS)) throw new Error(`unknown setting "${key}"`);
@@ -177,6 +186,43 @@ export function parseConfig(input: unknown): BotConfig {
     c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
     if (!(c.ai.index.keepDays >= 0) || !(c.ai.index.backfillPerChannel >= 0)) problems.push("ai.index.keepDays and backfillPerChannel must be 0 (no limit) or more");
   }
+  if (!/^[a-z0-9_-]{0,10}$/.test(c.commandPrefix)) problems.push("commandPrefix may only use a-z, 0-9, - and _ (at most 10)");
+  c.onlyChannels.forEach((x, i) => id(`onlyChannels[${i}]`, x));
   if (problems.length) throw new Error(problems.join("; "));
-  return c;
+  return c.onlyChannels.length && options.scope !== false ? scopeToChannels(c).config : c;
+}
+
+/**
+ * A test bot keeps to its channels. Whatever would act on the rest of the server is switched off,
+ * whatever the file says: role changes (ranks, game roles, customer of the day), voice rooms, voice
+ * tracking (it would record everyone in voice), greetings, and posts aimed at other channels. The
+ * notes say what was switched off, for the startup log.
+ */
+export function scopeToChannels(input: BotConfig): { config: BotConfig; notes: string[] } {
+  const c = structuredClone(input);
+  const allowed = new Set(c.onlyChannels);
+  const notes: string[] = [];
+  const off = (what: string, on: boolean, turnOff: () => void) => {
+    if (!on) return;
+    turnOff();
+    notes.push(what);
+  };
+  off("voice tracking", c.voice.enabled, () => (c.voice.enabled = false));
+  off("rank roles", c.beans.ranks.length > 0, () => (c.beans.ranks = []));
+  off("voice rooms", c.voiceRooms.enabled, () => (c.voiceRooms.enabled = false));
+  off("game roles", c.gameRoles.enabled, () => (c.gameRoles.enabled = false));
+  off("greetings", c.greeter.enabled, () => (c.greeter.enabled = false));
+  off("customer of the day", c.customerOfTheDay.enabled, () => (c.customerOfTheDay.enabled = false));
+  off("announcements outside the test channels", c.beans.announceChannelId !== null && !allowed.has(c.beans.announceChannelId), () => (c.beans.announceChannelId = null));
+  off("achievement posts outside the test channels", c.achievements.channelId !== null && !allowed.has(c.achievements.channelId), () => (c.achievements.channelId = null));
+  off("best-brews outside the test channels", c.bestBrews.enabled && !allowed.has(c.bestBrews.channelId), () => (c.bestBrews.enabled = false));
+  off("Café Wrapped outside the test channels", c.wrapped.enabled && !allowed.has(c.wrapped.channelId), () => (c.wrapped.enabled = false));
+  off("evening topics outside the test channels", c.evening.enabled && !allowed.has(c.evening.channelId), () => (c.evening.enabled = false));
+  return { config: c, notes };
+}
+
+/** Whether a channel (or a thread in it) is one the bot may act in. Everything is, unless onlyChannels is set. */
+export function inScope(c: BotConfig, channelId: string | null | undefined, parentId?: string | null): boolean {
+  if (!c.onlyChannels.length) return true;
+  return Boolean((channelId && c.onlyChannels.includes(channelId)) || (parentId && c.onlyChannels.includes(parentId)));
 }

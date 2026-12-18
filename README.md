@@ -7,7 +7,7 @@ Two halves:
 - **The CLI** makes one-off changes: the app and its intents, slash commands, and a server's channels, roles, permissions and nicknames, each one previewable with `--dry-run` and undoable from a backup.
 - **[mini-monster](#mini-monster-the-bot)**, a bot that stays online for what needs someone there all the time: ranks earned in voice and chat, voice rooms on demand, game roles, a hall of fame, greetings.
 
-[AGENTS.md](AGENTS.md) is how an agent should use both: look, back up, propose, preview, then apply what the person approved.
+[AGENTS.md](AGENTS.md) is how an agent should use both: look, back up, propose, preview, then apply what the person approved. [CONTRIBUTING.md](CONTRIBUTING.md) is how to work on it with a test bot of your own, fenced into one channel (`onlyChannels`, `commandPrefix`).
 
 It works with your application's **bot token**, through Discord's documented API, so it can do what that token is allowed to do:
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseConfig } from "../bot/config.ts";
+import { inScope, parseConfig, scopeToChannels } from "../bot/config.ts";
 import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, hourIn, isNight, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
 import { Store } from "../bot/store.ts";
 
@@ -261,4 +261,43 @@ test("store: /ask questions and answers, the latest few of a channel, oldest fir
   expect(s.recentAsks("bot", 2500, 3).map((a) => a.question)).toEqual(["q5", "q6", "q7"]);
   expect(s.recentAsks("bot", 6500, 10).map((a) => a.question)).toEqual(["q7"]);
   s.close();
+});
+
+test("a test bot keeps to its channels: the real settings plus onlyChannels lose everything that reaches outside", () => {
+  const real = JSON.parse(require("node:fs").readFileSync("config/bot.example.json", "utf8"));
+  const devChannel = "100000000000000099";
+  const dev = parseConfig({ ...real, commandPrefix: "dev-", onlyChannels: [devChannel], evening: { ...real.evening, channelId: devChannel } });
+  expect(dev.commandPrefix).toBe("dev-");
+  expect(dev.voice.enabled).toBe(false);
+  expect(dev.beans.ranks).toEqual([]); // no role changes
+  expect(dev.beans.enabled).toBe(true); // /beans still works
+  expect([dev.voiceRooms.enabled, dev.gameRoles.enabled, dev.greeter.enabled, dev.customerOfTheDay.enabled]).toEqual([false, false, false, false]);
+  expect(dev.beans.announceChannelId).toBeNull();
+  expect(dev.wrapped.enabled).toBe(false); // its channel is outside
+  expect(dev.evening.enabled).toBe(true); // its channel is the test channel
+  expect(dev.order.enabled && dev.ai.enabled).toBe(true);
+  // the notes say what was switched off, for the log
+  const { notes } = scopeToChannels(parseConfig({ ...real, onlyChannels: [devChannel] }, { scope: false }));
+  expect(notes).toContain("rank roles");
+  expect(notes).toContain("evening topics outside the test channels");
+  // the real bot is untouched
+  expect(parseConfig(real).beans.ranks).toHaveLength(3);
+  expect(() => parseConfig({ ...real, commandPrefix: "Dev Bot!" })).toThrow("commandPrefix");
+});
+
+test("in scope: everywhere for the real bot; for a test bot, its channels and their threads", () => {
+  const real = parseConfig({ guildId: "100000000000000000" });
+  const dev = parseConfig({ guildId: "100000000000000000", onlyChannels: ["100000000000000099"] });
+  expect(inScope(real, "1")).toBe(true);
+  expect(inScope(dev, "100000000000000099")).toBe(true);
+  expect(inScope(dev, "thread", "100000000000000099")).toBe(true);
+  expect(inScope(dev, "1", "2")).toBe(false);
+  expect(inScope(dev, null)).toBe(false);
+});
+
+test("the test bot's example config is valid, and fenced", () => {
+  const dev = parseConfig(JSON.parse(require("node:fs").readFileSync("config/bot.dev.example.json", "utf8")));
+  expect(dev.onlyChannels).toEqual(["100000000000000099"]);
+  expect(dev.commandPrefix).toBe("dev-");
+  expect(dev.voice.enabled || dev.voiceRooms.enabled || dev.greeter.enabled).toBe(false);
 });

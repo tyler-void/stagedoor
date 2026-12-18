@@ -2,6 +2,7 @@
 // The copy keeps its reaction count up to date; it isn't removed if reactions are taken back.
 
 import { EmbedBuilder, Events, type Message, type MessageReaction, type PartialMessageReaction } from "discord.js";
+import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 
 function post(message: Message, count: number, emoji: string) {
@@ -18,6 +19,7 @@ function post(message: Message, count: number, emoji: string) {
 async function onReaction(ctx: Ctx, reaction: MessageReaction | PartialMessageReaction) {
   const c = ctx.config().bestBrews;
   if (!c.enabled || reaction.message.guildId !== ctx.config().guildId || reaction.message.channelId === c.channelId) return;
+  if (!inScope(ctx.config(), reaction.message.channelId, "parentId" in reaction.message.channel ? reaction.message.channel.parentId : null)) return;
   if (reaction.emoji.name !== c.emoji) return;
   try {
     if (reaction.partial) await reaction.fetch();

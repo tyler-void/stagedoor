@@ -3,6 +3,7 @@
 // café rank, a role the bot gives and takes away itself.
 
 import { EmbedBuilder, Events, type GuildMember, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { checkinBeans, countedVoice, dayKey, daysBefore, duration, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
 import { checkAchievements } from "./achievements.ts";
@@ -122,6 +123,7 @@ export const beans: Feature = {
     ctx.client.on(Events.MessageCreate, async (message) => {
       const c = ctx.config();
       if (!c.beans.enabled || message.guildId !== c.guildId || message.author.bot || message.system) return;
+      if (!inScope(c, message.channelId, "parentId" in message.channel ? message.channel.parentId : null)) return;
       const now = ctx.now();
       const cooledDown = now.getTime() - (lastEarned.get(message.author.id) ?? 0) >= c.beans.messageCooldownSeconds * 1000;
       if (cooledDown) lastEarned.set(message.author.id, now.getTime());

@@ -10,7 +10,7 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from "discord.js";
-import { type BotConfig, parseConfig } from "./config.ts";
+import { type BotConfig, inScope, parseConfig, scopeToChannels } from "./config.ts";
 import type { Ctx, Feature } from "./context.ts";
 import { achievements } from "./features/achievements.ts";
 import { barista } from "./features/barista.ts";
@@ -37,7 +37,14 @@ const configPath = process.env.BOT_CONFIG ?? "config/bot.json";
 const dataDir = process.env.DATA_DIR ?? "data";
 mkdirSync(dataDir, { recursive: true });
 
-const readConfig = () => parseConfig(JSON.parse(readFileSync(configPath, "utf8")));
+/** The settings, fenced in for a test bot; the notes say what the fence switched off. */
+function readConfig(): BotConfig {
+  const unscoped = parseConfig(JSON.parse(readFileSync(configPath, "utf8")), { scope: false });
+  if (!unscoped.onlyChannels.length) return unscoped;
+  const { config: scoped, notes } = scopeToChannels(unscoped);
+  log(`test bot: only in ${scoped.onlyChannels.join(", ")}${scoped.commandPrefix ? `, commands /${scoped.commandPrefix}…` : ""}${notes.length ? `; switched off: ${notes.join(", ")}` : ""}`);
+  return scoped;
+}
 let config: BotConfig;
 try {
   config = readConfig();
@@ -74,7 +81,8 @@ const ctx: Ctx = {
 
 /** Registers this server's slash commands (a bulk overwrite: commands no feature offers go away). */
 async function registerCommands() {
-  const commands = FEATURES.flatMap((f) => f.commands?.(config) ?? []);
+  // A test bot's commands carry its prefix (/dev-ask), so they never sit next to the real ones under the same name.
+  const commands = FEATURES.flatMap((f) => f.commands?.(config) ?? []).map((c) => ({ ...c, name: `${config.commandPrefix}${c.name}`.slice(0, 32) }));
   await ctx.guild().commands.set(commands);
   log(`commands: ${commands.map((c) => `/${c.name}`).join(" ") || "(none)"}`);
 }
@@ -88,9 +96,15 @@ for (const f of FEATURES) f.attach?.(ctx);
 
 client.on(Events.InteractionCreate, async (i) => {
   if (i.guildId !== config.guildId) return;
+  const parentId = i.channel && "parentId" in i.channel ? i.channel.parentId : null;
+  if (!inScope(config, i.channelId, parentId)) {
+    if (i.isRepliable()) await i.reply({ content: `🧪 This is a test bot: it only works in ${config.onlyChannels.map((id) => `<#${id}>`).join(", ")}.`, flags: MessageFlags.Ephemeral }).catch(() => {});
+    return;
+  }
   try {
     if (i.isChatInputCommand()) {
-      const run = FEATURES.find((f) => f.command?.[i.commandName])?.command?.[i.commandName];
+      const name = config.commandPrefix && i.commandName.startsWith(config.commandPrefix) ? i.commandName.slice(config.commandPrefix.length) : i.commandName;
+      const run = FEATURES.find((f) => f.command?.[name])?.command?.[name];
       if (run) await run(ctx, i);
     } else if (i.isButton()) {
       const [prefix, value = ""] = i.customId.split(/:(.*)/s);

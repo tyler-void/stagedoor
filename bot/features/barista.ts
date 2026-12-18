@@ -7,6 +7,7 @@
 import { type AnyThreadChannel, ChannelType, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
 import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
+import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import type { IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
@@ -25,9 +26,10 @@ function textOf(m: Message): string {
 
 /**
  * Whether a channel's messages may be kept: not excluded itself, nor its parent (a thread's channel
- * or forum, a channel's category) nor that parent's category, and not age-restricted.
+ * or forum, a channel's category) nor that parent's category, not age-restricted, and (for a test bot) in its channels.
  */
 function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel): boolean {
+  if (!inScope(ctx.config(), channel.id, channel.parentId)) return false; // a test bot keeps to its channels
   const ex = ctx.config().ai.index.excludeChannels;
   const parent = channel.parent;
   const ids = [channel.id, channel.parentId, parent && "parentId" in parent ? parent.parentId : null];
