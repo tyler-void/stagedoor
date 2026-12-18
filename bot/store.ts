@@ -247,6 +247,68 @@ export class Store {
       .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
   }
 
+  /**
+   * Messages by any mix of filters: a full-text query (best matches first) or none (in time order),
+   * an author, a channel, a time range. What the barista's search tools run on.
+   */
+  findMessages(f: { query?: string | null; authorId?: string | null; channelIds?: string[] | null; afterMs?: number | null; beforeMs?: number | null; order?: "newest" | "oldest"; limit: number }): IndexEntry[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (f.query) {
+      where.push("msg_fts MATCH ?");
+      args.push(f.query);
+    }
+    if (f.authorId) {
+      where.push("author_id = ?");
+      args.push(f.authorId);
+    }
+    if (f.channelIds?.length) {
+      where.push(`channel_id IN (${f.channelIds.map(() => "?").join(", ")})`);
+      args.push(...f.channelIds);
+    }
+    if (f.afterMs != null) {
+      where.push("CAST(at AS INTEGER) >= ?");
+      args.push(f.afterMs);
+    }
+    if (f.beforeMs != null) {
+      where.push("CAST(at AS INTEGER) < ?");
+      args.push(f.beforeMs);
+    }
+    const order = f.query ? "bm25(msg_fts)" : `CAST(at AS INTEGER) ${f.order === "oldest" ? "ASC" : "DESC"}`;
+    args.push(Math.max(1, Math.min(f.limit, 50)));
+    return this.db
+      .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, (string | number)[]>(
+        `SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ?`,
+      )
+      .all(...args)
+      .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
+  /** How many messages match the same filters (no query): "50 messages in that channel". */
+  countMessages(f: { authorId?: string | null; channelIds?: string[] | null }): number {
+    const where: string[] = [];
+    const args: string[] = [];
+    if (f.authorId) {
+      where.push("author_id = ?");
+      args.push(f.authorId);
+    }
+    if (f.channelIds?.length) {
+      where.push(`channel_id IN (${f.channelIds.map(() => "?").join(", ")})`);
+      args.push(...f.channelIds);
+    }
+    return this.db.query<{ n: number }, string[]>(`SELECT COUNT(*) AS n FROM msg_fts ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`).get(...args)?.n ?? 0;
+  }
+
+  /** Indexed messages that still contain Discord tags (<@id>, <@&id>, <#id>). */
+  taggedMessages(): IndexEntry[] {
+    return this.db
+      .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, []>(
+        "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE content LIKE '%<@%' OR content LIKE '%<#%'",
+      )
+      .all()
+      .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
   messageCountBy(authorId: string): number {
     return this.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM msg_fts WHERE author_id = ?1").get(authorId)?.n ?? 0;
   }

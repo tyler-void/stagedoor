@@ -102,6 +102,7 @@ The bot runs, and `/ask` answers from a first version of its search. What it can
 - [x] **Forum posts and threads**, active and archived, private ones included, and the text chat of voice channels.
 - [x] **Who said it, under today's name.** Snippets show the author's current name (or "left the server"); profiles give each member's first and latest message, message count and favourite channels over the whole history.
 - [ ] **More per member:** messages per year, the words and emoji they use most.
+- [x] **Search tools.** `/ask`'s model searches by itself: keywords narrowed by member, channel and dates, messages read in order (one person in one channel, a period), member profiles, Valorant matches newest first. Citations keep one numbering per answer.
 - [x] **A memory of the conversation.** The channel's last few `/ask` questions and answers (2 hours) go along as conversation turns, with the channel's latest messages; the stable start of the prompt is cached.
 - [ ] **Know the people from the start.** Beans, voice and badges only count from when the bot started (2026-12-19). Rebuild message counts per member per day from the history, so profiles and Wrapped have a past (voice can't be rebuilt: Discord keeps no voice history).
 

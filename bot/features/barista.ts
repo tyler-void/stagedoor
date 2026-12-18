@@ -5,7 +5,8 @@
 // keeping them; /remember-me undoes that.
 
 import { type AnyThreadChannel, ChannelType, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
-import { AiUnavailable, aiReady, writeChat } from "../ai.ts";
+import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
+import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
 import type { Ctx, Feature } from "../context.ts";
 import type { IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
@@ -35,12 +36,23 @@ function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel)
   return !nsfw(channel) && !nsfw(parent);
 }
 
+/** Once: messages indexed before tags were turned into names, indexed again with names. */
+function untagIndex(ctx: Ctx) {
+  if (ctx.store.get("index.untagged")) return;
+  const names = namesOf(ctx);
+  const tagged = ctx.store.taggedMessages();
+  ctx.store.indexMany(tagged.map((e) => ({ ...e, content: untag(e.content, names) })));
+  ctx.store.set("index.untagged", new Date().toISOString());
+  if (tagged.length) ctx.log(`index: ${tagged.length} messages now name the people and channels they tag`);
+}
+
 function entryOf(ctx: Ctx, m: Message): IndexEntry | null {
   const c = ctx.config();
   if (m.guildId !== c.guildId || m.system) return null;
   if (m.author.bot && !c.ai.index.includeBots.includes(m.author.id)) return null;
   if (ctx.store.isOptedOut(m.author.id)) return null;
-  const content = textOf(m);
+  // Tags become names, so a search for a nickname also finds the messages that mention them.
+  const content = untag(textOf(m), namesOf(ctx));
   if (content.length < 3) return null;
   return { messageId: m.id, channelId: m.channelId, authorId: m.author.id, author: m.member?.displayName ?? m.author.globalName ?? m.author.username, at: m.createdTimestamp, content };
 }
@@ -231,40 +243,28 @@ export const barista: Feature = {
       }
       await i.deferReply();
       const guild = ctx.guild();
-      const names = {
-        user: (id: string) => guild.members.cache.get(id)?.displayName ?? ctx.store.totals(id, "0000-00-00").name ?? "someone",
-        role: (id: string) => guild.roles.cache.get(id)?.name ?? "a role",
-        channel: (id: string) => (id === "valorant" ? "valorant-matches" : (guild.channels.cache.get(id)?.name ?? "a channel")),
-      };
+      const names = namesOf(ctx);
       const plainQuestion = untag(question, names);
-
-      // Who the question is about, and what the bot knows about them.
-      const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
-      const about = peopleIn(question, people);
       const asker = guild.members.cache.get(i.user.id);
+      const refs = new Refs();
 
-      // Snippets: the best matches overall, plus each person's best matches and latest messages.
-      const query = searchQuery(plainQuestion);
-      const seen = new Set<string>();
-      const hits = [
-        ...(query ? ctx.store.searchMessages(query, c.ai.ask.snippets) : []),
-        ...about.flatMap((id) => [...(query ? ctx.store.messagesBy(id, query, 5) : []), ...ctx.store.messagesBy(id, null, 8)]),
-      ].filter((h) => !seen.has(h.messageId) && seen.add(h.messageId)).slice(0, c.ai.ask.snippets + 12);
-      // Authors under their current name (the name kept in the index is the one they had then).
-      const authorOf = (h: { authorId: string; author: string; channelId: string }) => (h.channelId === "valorant" ? h.author : (guild.members.cache.get(h.authorId)?.displayName ?? `${h.author} (left the server)`));
-      const snippets = hits.map((h, n) => `[${n + 1}] (#${names.channel(h.channelId)}, ${authorOf(h)}, ${dayKey(new Date(h.at), c.timeZone)}) ${untag(h.content, names).replace(/\s+/g, " ").slice(0, 300)}`);
-      // The conversation so far: this channel's last few questions and answers, from the last 2 hours.
+      // The conversation so far: this channel's last few questions and answers (2 hours). Their
+      // citation numbers belonged to earlier searches, so they're taken out.
       const earlier = ctx.store.recentAsks(i.channelId, ctx.now().getTime() - 2 * 3_600_000, 6);
       const turns = earlier.flatMap((a) => [
         { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
-        { role: "assistant" as const, text: a.answer },
+        { role: "assistant" as const, text: a.answer.replace(/\s*\[\d+\]/g, "") },
       ]);
-      // People from those answers too, so "and what about him?" has someone to be about.
+
+      // Who it's about: people in the question, then people in the last answers ("and him?").
+      const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
       const fromTurns = [...new Set(earlier.flatMap((a) => [...a.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)))].reverse();
-      const subjects = [...new Set([...about, ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
+      const subjects = [...new Set([...peopleIn(question, people), ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
       const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map((id) => profileOf(ctx, id, id === i.user.id));
 
-      // What's being said in the channel right now.
+      // A head start: a first keyword search, and the channel's latest messages.
+      const query = searchQuery(plainQuestion);
+      const first = query ? ctx.store.findMessages({ query, limit: 10 }).map((e) => line(ctx, refs, e)) : [];
       const live = i.channel && "messages" in i.channel ? await i.channel.messages.fetch({ limit: 15 }).catch(() => null) : null;
       const recent = live
         ? [...live.values()]
@@ -273,29 +273,33 @@ export const barista: Feature = {
             .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
         : [];
       try {
-        const answer = await writeChat(
+        const { text: answer, calls } = await writeWithTools(
           ctx,
           "ask",
           [
             selfKnowledge(ctx),
             "",
-            "Members ask you things with /ask. Each question comes with: profiles of the people it's about (from the bot's own records: reliable), the channel's latest messages, and snippets from the server's chat history and Valorant match log, found by a keyword search (they may or may not be relevant). Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" refer to them.",
-            "To say who someone is, use their profile: their names, roles, how long they've been here, how active they are, who they hang out with, and what their messages show about them. Be playful, never mean, and don't speculate about private matters.",
-            "When snippets help, cite them like [2]. Never invent who said or did what. When nothing answers it, say so; if it's a general question, answer it briefly anyway.",
-            "Refer to members by their tag, like <@123>, as given in the profiles. Under 120 words. Plain Discord markdown, no headings.",
+            "Members ask you things with /ask. Each question comes with profiles of the people it's about (the bot's own records: reliable), the channel's latest messages, and a first keyword search. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
+            "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
+            "To say who someone is, use their profile and what their messages show. Be playful, never mean, and don't speculate about private matters.",
+            "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
+            "Refer to members by their tag, like <@123>. Under 150 words. Plain Discord markdown, no headings.",
           ].join("\n"),
           turns,
           [
             `${asker?.displayName ?? i.user.username} (<@${i.user.id}>) asks: ${plainQuestion}`,
             `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
             `Latest messages in #${names.channel(i.channelId)}:\n${recent.join("\n") || "(none)"}`,
-            `Snippets:\n${snippets.join("\n") || "(none found)"}`,
+            `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
           ].join("\n\n"),
+          ASK_TOOLS,
+          async (name, input) => runAskTool(ctx, refs, (id) => profileOf(ctx, id, id === i.user.id), name, input),
+          4,
         );
         ctx.store.addAsk({ at: ctx.now().getTime(), channelId: i.channelId, userId: i.user.id, question: plainQuestion, answer });
-        const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => hits[n - 1]).slice(0, 8);
+        const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
         const sources = cited.map((n) => {
-          const h = hits[n - 1]!;
+          const h = refs.list[n - 1]!;
           return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
         });
         await i.editReply({
@@ -304,7 +308,7 @@ export const barista: Feature = {
               .setColor(0x8b5a2b)
               .setAuthor({ name: `☕ ${plainQuestion.slice(0, 200)}` })
               .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# Sources: ${sources.join(" · ")}` : ""}`)
-              .setFooter({ text: `${c.ai.model} · searched ${ctx.store.indexedCount()} messages` }),
+              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${ctx.store.indexedCount()} messages` }),
           ],
           allowedMentions: { parse: [] },
         });
@@ -334,6 +338,7 @@ export const barista: Feature = {
   },
 
   async sync(ctx) {
+    if (ctx.config().ai.enabled && ctx.config().ai.index.enabled) untagIndex(ctx);
     void backfill(ctx).catch((err) => ctx.log(`index: ${(err as Error).message}`));
   },
 

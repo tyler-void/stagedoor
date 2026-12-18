@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies daily-drip's match log next to mini-monster, for Café Wrapped and /ask. Only that one file
+# Copies daily-drip's match log next to mini-monster each minute, for Café Wrapped and /ask. Only that one file
 # crosses over; daily-drip's state (members' sealed Riot tokens) never does. Run by a user timer:
 #   install -m 755 deploy/feeds.sh ~/.local/bin/mini-monster-feeds
 #   cp deploy/mini-monster-feeds.service deploy/mini-monster-feeds.timer ~/.config/systemd/user/

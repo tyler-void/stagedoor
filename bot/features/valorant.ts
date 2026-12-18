@@ -38,6 +38,6 @@ export const valorant: Feature = {
     importMatches(ctx);
   },
   async everyMinute(ctx) {
-    if (ctx.now().getMinutes() % 5 === 0) importMatches(ctx);
+    importMatches(ctx); // cheap: the file is reread only when it changed
   },
 };

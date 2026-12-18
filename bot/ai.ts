@@ -91,6 +91,65 @@ export async function writeChat(ctx: Ctx, what: string, system: string, turns: {
     .trim();
 }
 
+/**
+ * A conversation in which the model may call tools (here: searches over the bot's own database)
+ * before it answers. The loop runs the calls with `run` and sends the results back, up to `rounds`
+ * times; the last round allows no more tools, so it always ends in an answer. Every round is
+ * priced and recorded like any call, and the day's budget is checked before each one.
+ */
+export async function writeWithTools(
+  ctx: Ctx,
+  what: string,
+  system: string,
+  turns: { role: "user" | "assistant"; text: string }[],
+  message: string,
+  tools: Anthropic.Tool[],
+  run: (name: string, input: unknown) => Promise<string>,
+  rounds = 5,
+): Promise<{ text: string; calls: number }> {
+  const { api, params } = request(ctx, system, message);
+  const cached = { type: "ephemeral" as const };
+  const messages: Anthropic.MessageParam[] = [
+    ...turns.map((t, n) => ({ role: t.role, content: [{ type: "text" as const, text: t.text, ...(n === turns.length - 1 ? { cache_control: cached } : {}) }] })),
+    { role: "user", content: message },
+  ];
+  let calls = 0;
+  for (let round = 0; ; round++) {
+    const last = round >= rounds;
+    if (round > 0 && spentToday(ctx) >= ctx.config().ai.dailyBudgetUsd) throw new AiUnavailable(`today's budget ($${ctx.config().ai.dailyBudgetUsd.toFixed(2)}) is spent`);
+    const response = await api.messages.create({
+      ...params,
+      // Tools come before the system prompt, so this one breakpoint caches both.
+      system: [{ type: "text", text: params.system, cache_control: cached }],
+      tools,
+      tool_choice: last ? { type: "none" } : { type: "auto" },
+      messages,
+    });
+    check(ctx, response, `${what} (round ${round + 1})`);
+    const uses = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+    if (response.stop_reason !== "tool_use" || uses.length === 0) {
+      const text = response.content
+        .filter((b): b is Anthropic.TextBlock => b.type === "text")
+        .map((b) => b.text)
+        .join("")
+        .trim();
+      return { text, calls };
+    }
+    // The whole response goes back, thinking included, then every result in one message.
+    messages.push({ role: "assistant", content: response.content });
+    const results: Anthropic.ToolResultBlockParam[] = [];
+    for (const use of uses) {
+      calls++;
+      try {
+        results.push({ type: "tool_result", tool_use_id: use.id, content: await run(use.name, use.input) });
+      } catch (err) {
+        results.push({ type: "tool_result", tool_use_id: use.id, content: `Error: ${(err as Error).message}`, is_error: true });
+      }
+    }
+    messages.push({ role: "user", content: results });
+  }
+}
+
 /** One short text answer. */
 export async function writeText(ctx: Ctx, what: string, system: string, user: string): Promise<string> {
   const { api, params } = request(ctx, system, user);
