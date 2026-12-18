@@ -98,10 +98,12 @@ The bot runs, and `/ask` answers from a first version of its search. What it can
 
 ### `/ask`: search over the whole server's history
 
-- [ ] **Index the whole history, not the last 1,000 messages per channel.** The first backfill stopped at `backfillPerChannel` (1,000) and dropped anything older than `keepDays` (365), so it holds about 1,500 messages. Backfill every channel to its first message (resumable, with progress kept in the store, gentle on rate limits), and keep everything by default.
-- [ ] **Forum posts and threads.** The backfill reads text and announcement channels only: forum posts (e.g. 🏗・cong-ty-xay-dung, 💖・donate) and active and archived threads are missing.
-- [ ] **Who said it, by ID, under today's name.** Each message keeps its author's ID, but the name stored is the one from when it was indexed. Show the current name (or "left the server"), and let `/ask` answer per member over their whole time here: first and latest message, messages per year, favourite channels, words and emoji they use most.
-- [ ] **Know the people from the start.** Activity (beans, voice, badges) only counts from when the bot started. Rebuild message counts per member per day from the history, so profiles and Wrapped have a past.
+- [x] **The whole history.** Every channel is read back to its first message (resumable, progress kept per channel), and nothing is dropped for age unless `keepDays` says so.
+- [x] **Forum posts and threads**, active and archived, private ones included, and the text chat of voice channels.
+- [x] **Who said it, under today's name.** Snippets show the author's current name (or "left the server"); profiles give each member's first and latest message, message count and favourite channels over the whole history.
+- [ ] **More per member:** messages per year, the words and emoji they use most.
+- [x] **A memory of the conversation.** The channel's last few `/ask` questions and answers (2 hours) go along as conversation turns, with the channel's latest messages; the stable start of the prompt is cached.
+- [ ] **Know the people from the start.** Beans, voice and badges only count from when the bot started (2026-12-19). Rebuild message counts per member per day from the history, so profiles and Wrapped have a past (voice can't be rebuilt: Discord keeps no voice history).
 
 ### Ranking
 
