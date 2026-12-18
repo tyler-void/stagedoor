@@ -99,3 +99,107 @@ export function duration(seconds: number): string {
   const m = Math.floor((seconds % 3600) / 60);
   return h ? `${h}h ${m}m` : `${m}m`;
 }
+
+/** Night, for the night owl: from midnight until 5 in the morning. */
+export function isNight(hour: number): boolean {
+  return hour >= 0 && hour < 5;
+}
+
+/** What an achievement check can see about one member. */
+export interface AchievementStats {
+  nightSecondsToday: number;
+  sessionMs: number;
+  companions: { userId: string; seconds: number }[];
+  voiceSecondsAllTime: number;
+  messagesAllTime: number;
+  streak: number;
+  /** Days since they were last active before today, or null if today is their first day. */
+  daysAway: number | null;
+}
+
+export interface Achievement {
+  key: string;
+  name: string;
+  /** How to get it, shown before it's earned. */
+  hint: string;
+  /** Shown when it's earned: "{user} ..." */
+  line: string;
+  earned(s: AchievementStats): boolean;
+}
+
+const HOUR = 3600;
+
+export const ACHIEVEMENTS: Achievement[] = [
+  { key: "night_owl", name: "🦉 Night Owl", hint: "An hour in voice between midnight and 5 am", line: "{user} spent an hour in voice after midnight. Go to sleep! 🦉", earned: (s) => s.nightSecondsToday >= HOUR },
+  { key: "marathon", name: "🏃 Marathon", hint: "5 hours in voice without a break", line: "{user} stayed in voice for 5 hours straight. Hydrate! 🏃", earned: (s) => s.sessionMs >= 5 * HOUR * 1000 },
+  { key: "social_butterfly", name: "🦋 Social Butterfly", hint: "Share voice with 10 different people", line: "{user} has hung out in voice with 10 different people! 🦋", earned: (s) => s.companions.filter((c) => c.seconds >= 300).length >= 10 },
+  { key: "ride_or_die", name: "🤝 Ride or Die", hint: "20 hours in voice with the same person", line: "{user} and {partner} have spent 20 hours in voice together. Certified duo 🤝", earned: (s) => (s.companions[0]?.seconds ?? 0) >= 20 * HOUR },
+  { key: "furniture", name: "🛋️ Part of the Furniture", hint: "100 hours in voice", line: "{user} has 100 hours in voice. They basically live at the café now 🛋️", earned: (s) => s.voiceSecondsAllTime >= 100 * HOUR },
+  { key: "chatterbox", name: "💬 Chatterbox", hint: "1,000 messages", line: "{user} just sent their 1,000th message 💬", earned: (s) => s.messagesAllTime >= 1000 },
+  { key: "streak_7", name: "🔥 On Fire", hint: "A 7-day check-in streak", line: "{user} checked in 7 days in a row 🔥", earned: (s) => s.streak >= 7 },
+  { key: "streak_30", name: "☄️ Unstoppable", hint: "A 30-day check-in streak", line: "{user} checked in 30 days in a row. Unstoppable ☄️", earned: (s) => s.streak >= 30 },
+  { key: "comeback", name: "🔁 The Comeback", hint: "Come back after a month away", line: "Look who's back! {user} returned after {days} days away 🔁", earned: (s) => s.daysAway !== null && s.daysAway >= 30 },
+];
+
+/** Whole days from `earlier` to `later` (both YYYY-MM-DD). */
+export function daysBetween(earlier: string, later: string): number {
+  return Math.round((Date.parse(`${later}T00:00:00Z`) - Date.parse(`${earlier}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * A full-text query from a question: its words (accents don't matter to the index), each quoted so
+ * nothing in them is read as query syntax, joined with OR. Null when there's nothing to search for.
+ */
+export function searchQuery(question: string, max = 12): string | null {
+  const words = question
+    .toLowerCase()
+    .normalize("NFC")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
+  const unique = [...new Set(words)].slice(0, max);
+  return unique.length ? unique.map((w) => `"${w}"`).join(" OR ") : null;
+}
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "what", "who", "when", "where", "why", "how", "did", "does", "was", "were", "are", "is", "you", "we", "our", "that", "this", "with", "about", "have", "has", "can", "it", "of", "to", "in", "on", "at", "do", "be",
+  "là", "và", "của", "có", "không", "gì", "ai", "nào", "khi", "đã", "được", "cho", "này", "thì", "mà", "với", "những", "các", "một", "bao", "nhiêu", "sao", "vậy", "nhỉ", "à", "ạ", "ơi", "hả",
+]);
+
+/** One line of daily-drip's match log, checked; null if it isn't a match row. */
+export function parseMatchLine(line: string): {
+  matchId: string; puuid: string; at: number; queue: string; map: string; riotName: string | null; agent: string;
+  result: "win" | "loss" | "draw"; kills: number | null; deaths: number | null; assists: number | null; acs: number | null; rounds: number;
+} | null {
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const at = typeof o.at === "string" ? Date.parse(o.at) : Number.NaN;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
+  if (typeof o.matchId !== "string" || typeof o.puuid !== "string" || Number.isNaN(at)) return null;
+  if (o.result !== "win" && o.result !== "loss" && o.result !== "draw") return null;
+  return {
+    matchId: o.matchId,
+    puuid: o.puuid,
+    at,
+    queue: String(o.queue ?? "?"),
+    map: String(o.map ?? "?"),
+    riotName: typeof o.riotName === "string" ? o.riotName : null,
+    agent: String(o.agent ?? "?"),
+    result: o.result,
+    kills: num(o.kills),
+    deaths: num(o.deaths),
+    assists: num(o.assists),
+    acs: num(o.acs),
+    rounds: num(o.rounds) ?? 0,
+  };
+}
+
+/** A match as a sentence, for the search index and the model. */
+export function matchSentence(m: { riotName: string | null; agent: string; map: string; queue: string; result: string; kills: number | null; deaths: number | null; assists: number | null; acs: number | null; at: number }, timeZone: string): string {
+  const kda = m.kills === null ? "" : ` with ${m.kills}/${m.deaths}/${m.assists}`;
+  const acs = m.acs === null ? "" : `, ACS ${m.acs}`;
+  return `Valorant ${m.queue} on ${m.map}, ${dayKey(new Date(m.at), timeZone)}: ${m.riotName ?? "a member"} played ${m.agent} and ${m.result === "win" ? "won" : m.result === "loss" ? "lost" : "drew"}${kda}${acs}.`;
+}

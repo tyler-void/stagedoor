@@ -1,10 +1,12 @@
 # mini-monster on a server: one container, outbound connections only, no ports.
 #
 #   .env              next to this file, mode 600: DISCORD_TOKEN=... (see .env.example)
+#   feeds/            next to this file: files from other services, e.g. daily-drip's matches.jsonl
+#                     (deploy/feeds.sh copies it). May be empty.
 #   config/bot.json   next to this file: the settings (config/bot.example.json shows every field).
 #                     The bot rereads it when it changes: edit it on the server, no redeploy needed.
 #
-# Both are gitignored. The container runs as uid 1000 and only reads config/.
+# All three are gitignored. The container runs as uid 1000 and only reads config/ and feeds/.
 
 name: mini-monster
 
@@ -19,9 +21,13 @@ services:
       DISCORD_TOKEN: ${DISCORD_TOKEN:?set DISCORD_TOKEN in .env}
       DEPLOY_SHA: ${DEPLOY_SHA:-}
       TZ: ${TZ:-UTC}
+      # Optional: the barista's own Claude API key (its own Console workspace, with a spend limit).
+      MINI_MONSTER_ANTHROPIC_API_KEY: ${MINI_MONSTER_ANTHROPIC_API_KEY:-}
     volumes:
       - mini-monster-data:/app/data
       - ./config:/app/config:ro
+      # Files other services leave for the bot (daily-drip's match log), read-only.
+      - ./feeds:/app/feeds:ro
     read_only: true
     tmpfs:
       - /tmp:size=16m

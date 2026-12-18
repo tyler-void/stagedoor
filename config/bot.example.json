@@ -2,13 +2,11 @@
   "$comment": "mini-monster's settings. Copy to config/bot.json, put your server's IDs in (stagedoor server roles / server channels list them), and turn features on. The bot rereads this file when it changes.",
   "guildId": "100000000000000000",
   "timeZone": "Asia/Ho_Chi_Minh",
-
   "voice": {
     "enabled": true,
     "minHumans": 2,
     "ignoreChannels": []
   },
-
   "beans": {
     "enabled": true,
     "perMessage": 1,
@@ -19,13 +17,24 @@
     "windowDays": 30,
     "demote": true,
     "ranks": [
-      { "name": "🥐 Regular", "beans": 30, "roleId": "100000000000000011" },
-      { "name": "🫘 Coffee Addict", "beans": 600, "roleId": "100000000000000012" },
-      { "name": "🏆 Café Legend", "beans": 2000, "roleId": "100000000000000013" }
+      {
+        "name": "🥐 Regular",
+        "beans": 30,
+        "roleId": "100000000000000011"
+      },
+      {
+        "name": "🫘 Coffee Addict",
+        "beans": 600,
+        "roleId": "100000000000000012"
+      },
+      {
+        "name": "🏆 Café Legend",
+        "beans": 2000,
+        "roleId": "100000000000000013"
+      }
     ],
     "announceChannelId": "100000000000000021"
   },
-
   "voiceRooms": {
     "enabled": true,
     "lobbyChannelId": "100000000000000031",
@@ -33,27 +42,40 @@
     "name": "🪑 {name}'s table",
     "userLimit": 0
   },
-
   "gameRoles": {
     "enabled": true,
     "channelId": "100000000000000041",
     "title": "🎮 Pick your games",
     "description": "Press a game to get pinged when people are playing it. Press it again to stop.",
     "roles": [
-      { "roleId": "100000000000000051", "label": "Valorant", "emoji": "🎯" },
-      { "roleId": "100000000000000052", "label": "TFT", "emoji": "♟️" },
-      { "roleId": "100000000000000053", "label": "Minecraft", "emoji": "⛏️" },
-      { "roleId": "100000000000000054", "label": "Movie night", "emoji": "🎬" }
+      {
+        "roleId": "100000000000000051",
+        "label": "Valorant",
+        "emoji": "🎯"
+      },
+      {
+        "roleId": "100000000000000052",
+        "label": "TFT",
+        "emoji": "♟️"
+      },
+      {
+        "roleId": "100000000000000053",
+        "label": "Minecraft",
+        "emoji": "⛏️"
+      },
+      {
+        "roleId": "100000000000000054",
+        "label": "Movie night",
+        "emoji": "🎬"
+      }
     ]
   },
-
   "bestBrews": {
     "enabled": true,
     "channelId": "100000000000000061",
     "emoji": "☕",
     "threshold": 4
   },
-
   "greeter": {
     "enabled": true,
     "channelId": "100000000000000071",
@@ -64,20 +86,39 @@
       "☕ {user} pushed open the café door. Make yourself at home!"
     ]
   },
-
   "order": {
     "enabled": true,
     "menu": {
-      "☕ Cà phê sữa đá": ["🧊 One cà phê sữa đá for {for}. Strong enough to finish that deadline.", "☕ {for}, your cà phê sữa đá. The barista added extra condensed milk, don't tell anyone."],
-      "🥥 Coconut coffee": ["🥥 A coconut coffee for {for}, beach not included.", "🥥 {for} gets a coconut coffee. Very chill, very Hội An."],
-      "🍵 Matcha latte": ["🍵 One matcha latte for {for}. Green, calm, slightly judgmental.", "🍵 {for}: matcha latte, oat milk, and inner peace."],
-      "🧋 Trà sữa": ["🧋 Trà sữa with extra trân châu for {for}. 100% sugar, no regrets.", "🧋 {for} gets a trà sữa. Topping count: dangerous."],
-      "☕ Espresso": ["☕ A double espresso for {for}. Sleep is a myth.", "☕ {for}, here's your espresso. Your heart rate has entered the chat."],
-      "🧃 Nước cam": ["🍊 Fresh orange juice for {for}. Vitamins! Look at you being healthy.", "🍊 {for} orders nước cam. The barista is proud of you."],
-      "💧 Just water": ["💧 One glass of water for {for}. Classic. Free. Respectable.", "💧 {for} orders water at a café. Bold strategy."]
+      "☕ Cà phê sữa đá": [
+        "🧊 One cà phê sữa đá for {for}. Strong enough to finish that deadline.",
+        "☕ {for}, your cà phê sữa đá. The barista added extra condensed milk, don't tell anyone."
+      ],
+      "🥥 Coconut coffee": [
+        "🥥 A coconut coffee for {for}, beach not included.",
+        "🥥 {for} gets a coconut coffee. Very chill, very Hội An."
+      ],
+      "🍵 Matcha latte": [
+        "🍵 One matcha latte for {for}. Green, calm, slightly judgmental.",
+        "🍵 {for}: matcha latte, oat milk, and inner peace."
+      ],
+      "🧋 Trà sữa": [
+        "🧋 Trà sữa with extra trân châu for {for}. 100% sugar, no regrets.",
+        "🧋 {for} gets a trà sữa. Topping count: dangerous."
+      ],
+      "☕ Espresso": [
+        "☕ A double espresso for {for}. Sleep is a myth.",
+        "☕ {for}, here's your espresso. Your heart rate has entered the chat."
+      ],
+      "🧃 Nước cam": [
+        "🍊 Fresh orange juice for {for}. Vitamins! Look at you being healthy.",
+        "🍊 {for} orders nước cam. The barista is proud of you."
+      ],
+      "💧 Just water": [
+        "💧 One glass of water for {for}. Classic. Free. Respectable.",
+        "💧 {for} orders water at a café. Bold strategy."
+      ]
     }
   },
-
   "customerOfTheDay": {
     "enabled": true,
     "roleId": "100000000000000081",
@@ -89,5 +130,58 @@
       "🌟 The café staff voted (we flipped a coin): {user} is **customer of the day**!",
       "🌟 {user} gets the window seat today: **customer of the day**! 🪟☕"
     ]
+  },
+  "achievements": {
+    "enabled": true,
+    "channelId": null
+  },
+  "wrapped": {
+    "enabled": true,
+    "channelId": "100000000000000021",
+    "weekday": 0,
+    "hour": 21
+  },
+  "evening": {
+    "enabled": true,
+    "channelId": "100000000000000021",
+    "hour": 20,
+    "pollHours": 4,
+    "about": "FPT Café, a Discord server for a group of Vietnamese friends (an FPT University crowd) who mostly hang out and chat in voice, and play a lot of Valorant together",
+    "prompts": [
+      "Trà sữa hay cà phê sữa đá? Defend your answer 🧋☕",
+      "Agent nào overrated nhất Valorant hiện tại? 🎯",
+      "Nếu được ăn 1 món suốt đời thì bạn chọn gì? 🍜",
+      "Kỷ niệm đáng nhớ nhất ở FPT của bạn là gì?",
+      "Would you rather: rank lên Immortal nhưng mất hết skin, hay giữ skin mà kẹt Silver mãi mãi?",
+      "Bộ phim gần nhất làm bạn khóc là phim gì? 🎬",
+      "Thói quen kỳ lạ nhất của bạn khi chơi game là gì?",
+      "Nếu server này là một quán cà phê thật, ai sẽ là barista? ☕",
+      "Map Valorant bạn ghét nhất và tại sao? 🗺️",
+      "Cuối tuần lý tưởng của bạn trông như thế nào?"
+    ]
+  },
+  "valorant": {
+    "enabled": true,
+    "matchesFile": "/app/feeds/matches.jsonl"
+  },
+  "ai": {
+    "enabled": true,
+    "model": "claude-haiku-5-5",
+    "effort": "low",
+    "dailyBudgetUsd": 0.5,
+    "persona": "You are the barista of FPT Café, a Discord server for a group of Vietnamese friends who chat, hang out in voice and play Valorant. You're warm, a bit cheeky, and brief, like a friend behind the counter.",
+    "language": "Vietnamese, casual like friends texting each other, with a bit of English gaming slang; reply in English if the member wrote in English",
+    "ask": {
+      "enabled": true,
+      "perUserPerHour": 10,
+      "snippets": 20
+    },
+    "index": {
+      "enabled": true,
+      "excludeChannels": [],
+      "includeBots": [],
+      "keepDays": 365,
+      "backfillPerChannel": 1000
+    }
   }
 }

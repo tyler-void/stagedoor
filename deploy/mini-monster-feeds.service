@@ -1,0 +1,7 @@
+[Unit]
+Description=mini-monster: copy daily-drip's match log for the bot
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/mini-monster-feeds

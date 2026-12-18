@@ -4,7 +4,8 @@
 
 import { EmbedBuilder, Events, type GuildMember, MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
-import { checkinBeans, countedVoice, dayKey, daysBefore, duration, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
+import { checkinBeans, countedVoice, dayKey, daysBefore, duration, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
+import { checkAchievements } from "./achievements.ts";
 
 const lastEarned = new Map<string, number>();
 
@@ -113,6 +114,7 @@ export const beans: Feature = {
       ctx.store.add(i.user.id, today, { beans: earned }, i.user.username);
       await i.reply(`☕ ${i.user} clocked in! +${earned} beans · streak 🔥 ${streak}${streak > 1 && streak % 7 === 0 ? " · a whole week, the next coffee's on the house!" : ""}`);
       await updateRanks(ctx, [i.user.id]);
+      await checkAchievements(ctx, [i.user.id]);
     },
   },
 
@@ -124,7 +126,10 @@ export const beans: Feature = {
       const cooledDown = now.getTime() - (lastEarned.get(message.author.id) ?? 0) >= c.beans.messageCooldownSeconds * 1000;
       if (cooledDown) lastEarned.set(message.author.id, now.getTime());
       ctx.store.add(message.author.id, dayKey(now, c.timeZone), { messages: 1, beans: cooledDown ? c.beans.perMessage : 0 }, message.author.username);
-      if (cooledDown) await updateRanks(ctx, [message.author.id]);
+      if (cooledDown) {
+        await updateRanks(ctx, [message.author.id]);
+        await checkAchievements(ctx, [message.author.id]);
+      }
     });
   },
 
@@ -141,12 +146,25 @@ export const beans: Feature = {
         .filter((s) => s.channelId !== null)
         .map((s) => ({ userId: s.id, channelId: s.channelId as string, bot: Boolean(s.member?.user.bot), deaf: Boolean(s.selfDeaf || s.serverDeaf) }));
       const counted = countedVoice(seats, c.voice.minHumans, ignore);
-      const day = dayKey(ctx.now(), c.timeZone);
+      const now = ctx.now();
+      const day = dayKey(now, c.timeZone);
+      const night = isNight(hourIn(now, c.timeZone));
+      const channelOf = new Map(seats.map((s) => [s.userId, s.channelId]));
       for (const userId of counted) {
         const member = guild.members.cache.get(userId);
         ctx.store.add(userId, day, { voiceSeconds: 60, beans: c.beans.enabled ? c.beans.perVoiceMinute : 0 }, member ? displayName(member) : undefined);
+        if (night) ctx.store.addNight(userId, day, 60);
+        ctx.store.extendSession(userId, now.getTime());
+      }
+      // Who sat with whom: every pair counted in the same channel this minute.
+      for (let i = 0; i < counted.length; i++) {
+        for (let j = i + 1; j < counted.length; j++) {
+          const [a, b] = [counted[i] as string, counted[j] as string];
+          if (channelOf.get(a) === channelOf.get(b)) ctx.store.addPair(a, b, day, 60);
+        }
       }
       await updateRanks(ctx, counted);
+      await checkAchievements(ctx, counted);
     }
     // Once an hour, everyone who holds a rank or has beans in the window, so ranks fall as days pass.
     if (ctx.now().getMinutes() === 0 && c.beans.enabled) {

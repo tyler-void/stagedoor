@@ -6,3 +6,4 @@ stagedoor-backup-*.json
 # mini-monster: the real settings and data stay on the server
 config/bot.json
 data/
+feeds/

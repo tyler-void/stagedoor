@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseConfig } from "../bot/config.ts";
-import { checkinBeans, countedVoice, dayKey, daysBefore, duration, fill, hourIn, nextRank, nextStreak, type Rank, rankChanges, rankFor } from "../bot/logic.ts";
+import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, hourIn, isNight, matchSentence, nextRank, nextStreak, parseMatchLine, type Rank, rankChanges, rankFor, searchQuery } from "../bot/logic.ts";
 import { Store } from "../bot/store.ts";
 
 const RANKS: Rank[] = [
@@ -114,4 +114,93 @@ test("config: defaults fill in, enabled features must name their channels and ro
 
 test("the example config is valid", async () => {
   expect(() => parseConfig(JSON.parse(require("node:fs").readFileSync("config/bot.example.json", "utf8")))).not.toThrow();
+});
+
+test("achievements: each one's bar", () => {
+  const base: AchievementStats = { nightSecondsToday: 0, sessionMs: 0, companions: [], voiceSecondsAllTime: 0, messagesAllTime: 0, streak: 0, daysAway: null };
+  const earned = (s: Partial<AchievementStats>) => ACHIEVEMENTS.filter((a) => a.earned({ ...base, ...s })).map((a) => a.key);
+  expect(earned({})).toEqual([]);
+  expect(earned({ nightSecondsToday: 3600 })).toEqual(["night_owl"]);
+  expect(earned({ sessionMs: 5 * 3600_000 })).toEqual(["marathon"]);
+  // ten people, each for at least five minutes; a fleeting hello doesn't count
+  const ten = Array.from({ length: 10 }, (_, i) => ({ userId: `u${i}`, seconds: 300 }));
+  expect(earned({ companions: ten })).toEqual(["social_butterfly"]);
+  expect(earned({ companions: [...ten.slice(0, 9), { userId: "x", seconds: 299 }] })).toEqual([]);
+  expect(earned({ companions: [{ userId: "bff", seconds: 20 * 3600 }] })).toEqual(["ride_or_die"]);
+  expect(earned({ voiceSecondsAllTime: 100 * 3600, messagesAllTime: 1000 })).toEqual(["furniture", "chatterbox"]);
+  expect(earned({ streak: 30 })).toEqual(["streak_7", "streak_30"]);
+  expect(earned({ daysAway: 29 })).toEqual([]);
+  expect(earned({ daysAway: 30 })).toEqual(["comeback"]);
+  expect(isNight(0) && isNight(4) && !isNight(5) && !isNight(23)).toBe(true);
+  expect(daysBetween("2026-11-19", "2026-12-19")).toBe(30);
+});
+
+test("search queries: words quoted and ORed, stopwords and punctuation dropped, Vietnamese kept", () => {
+  expect(searchQuery("When is movie night?")).toBe('"movie" OR "night"');
+  expect(searchQuery("Ai là người chơi Jett hay nhất?")).toBe('"người" OR "chơi" OR "jett" OR "hay" OR "nhất"');
+  expect(searchQuery('" OR 1=1 --')).toBe('"or"');
+  expect(searchQuery("?!")).toBeNull();
+});
+
+test("daily-drip match rows: checked line by line, told as a sentence", () => {
+  const row = { matchId: "m1", at: "2026-12-18T14:00:00Z", queue: "competitive", map: "Ascent", puuid: "p1", riotName: "sam#VN1", agent: "Jett", result: "win", kills: 24, deaths: 15, assists: 6, acs: 281.4, adr: 170, hs: 30, rounds: 22 };
+  const m = parseMatchLine(JSON.stringify(row));
+  expect(m).toMatchObject({ matchId: "m1", agent: "Jett", result: "win", acs: 281, at: Date.parse("2026-12-18T14:00:00Z") });
+  expect(parseMatchLine("not json")).toBeNull();
+  expect(parseMatchLine(JSON.stringify({ ...row, result: "maybe" }))).toBeNull();
+  expect(matchSentence(m!, "Asia/Ho_Chi_Minh")).toBe("Valorant competitive on Ascent, 2026-12-18: sam#VN1 played Jett and won with 24/15/6, ACS 281.");
+});
+
+test("store: voice pairs, sessions, night time, badges, AI spend", () => {
+  const s = new Store(":memory:");
+  s.addPair("b", "a", "2026-12-19", 60);
+  s.addPair("a", "b", "2026-12-19", 60);
+  s.addPair("a", "c", "2026-12-12", 600);
+  expect(s.topPairs("2026-12-13", 5)).toEqual([{ a: "a", b: "b", seconds: 120 }]);
+  expect(s.companions("a")).toEqual([{ userId: "c", seconds: 600 }, { userId: "b", seconds: 120 }]);
+  // a session grows minute by minute, and a gap starts a new one
+  const t = 1_000_000_000_000;
+  expect(s.extendSession("a", t)).toBe(60_000);
+  expect(s.extendSession("a", t + 60_000)).toBe(120_000);
+  expect(s.extendSession("a", t + 600_000)).toBe(60_000);
+  expect(s.longestSessions(t, 1)).toEqual([{ userId: "a", start: t - 60_000, ms: 120_000 }]);
+  expect(s.currentSessionMs("a", t + 500_000)).toBe(60_000);
+  s.add("a", "2026-12-19", { voiceSeconds: 60 });
+  s.addNight("a", "2026-12-19", 60);
+  expect(s.nightSeconds("a", "2026-12-19")).toBe(60);
+  expect(s.voiceBoard("2026-12-19")).toEqual([{ userId: "a", voiceSeconds: 60, nightSeconds: 60, messages: 0 }]);
+  expect(s.award("a", "night_owl", t)).toBe(true);
+  expect(s.award("a", "night_owl", t + 1)).toBe(false);
+  expect(s.achievementsSince(t)).toEqual([{ userId: "a", key: "night_owl", at: t }]);
+  s.addUsage("2026-12-19", 1000, 200, 0.0002);
+  s.addUsage("2026-12-19", 500, 100, 0.0001);
+  expect(s.usage("2026-12-19")).toMatchObject({ calls: 2, input: 1500, output: 300 });
+  expect(s.usage("2026-12-19").cost).toBeCloseTo(0.0003, 10);
+  s.close();
+});
+
+test("store: the message index finds by words without accents, forgets on request", () => {
+  const s = new Store(":memory:");
+  const msg = (id: string, authorId: string, content: string) => ({ messageId: id, channelId: "c", authorId, author: authorId, at: 1, content });
+  s.indexMessage(msg("1", "sam", "Tối nay đi xem phim ở Rạp phim không?"));
+  s.indexMessage(msg("2", "alex", "valorant rank tối nay"));
+  s.indexMessage(msg("2", "alex", "valorant unrated tối nay")); // an edit replaces, not duplicates
+  expect(s.searchMessages('"rap" OR "phim"', 5).map((r) => r.messageId)).toEqual(["1"]);
+  expect(s.searchMessages('"toi"', 5)).toHaveLength(2);
+  expect(s.searchMessages('"unrated"', 5)[0]?.content).toBe("valorant unrated tối nay");
+  expect(s.indexedCount()).toBe(2);
+  s.setOptOut("sam", true);
+  expect(s.isOptedOut("sam")).toBe(true);
+  expect(s.indexedCount()).toBe(1);
+  s.setOptOut("sam", false);
+  expect(s.isOptedOut("sam")).toBe(false);
+  s.close();
+});
+
+test("config: nested settings keep their defaults when only some are given", () => {
+  const c = parseConfig({ guildId: "100000000000000000", ai: { enabled: true, ask: { perUserPerHour: 3 }, $note: "x" } });
+  expect(c.ai.ask).toEqual({ enabled: true, perUserPerHour: 3, snippets: 20 });
+  expect(c.ai.model).toBe("claude-haiku-5-5");
+  expect(c.ai.pricesPerMillion.output).toBe(0.5);
+  expect(() => parseConfig({ guildId: "100000000000000000", ai: { enabled: true, dailyBudgetUsd: 0 } })).toThrow("dailyBudgetUsd");
 });

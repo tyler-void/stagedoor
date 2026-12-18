@@ -3,6 +3,23 @@
 
 import { Database } from "bun:sqlite";
 
+export interface ValorantMatch {
+  matchId: string;
+  puuid: string;
+  /** Start time, in ms. */
+  at: number;
+  queue: string;
+  map: string;
+  riotName: string | null;
+  agent: string;
+  result: "win" | "loss" | "draw";
+  kills: number | null;
+  deaths: number | null;
+  assists: number | null;
+  acs: number | null;
+  rounds: number;
+}
+
 export interface Totals {
   userId: string;
   name: string | null;
@@ -31,7 +48,203 @@ export class Store {
       CREATE TABLE IF NOT EXISTS voice_rooms (channel_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS brews (message_id TEXT PRIMARY KEY, post_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS voice_pairs (
+        a TEXT NOT NULL, b TEXT NOT NULL, day TEXT NOT NULL, seconds INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (a, b, day)
+      );
+      CREATE TABLE IF NOT EXISTS voice_sessions (user_id TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, PRIMARY KEY (user_id, start));
+      CREATE INDEX IF NOT EXISTS voice_sessions_end ON voice_sessions (end);
+      CREATE TABLE IF NOT EXISTS achievements (user_id TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, key));
+      CREATE TABLE IF NOT EXISTS ai_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS topics (at INTEGER NOT NULL, text TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS optout (user_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS valorant_matches (
+        match_id TEXT NOT NULL, puuid TEXT NOT NULL, at INTEGER NOT NULL, queue TEXT NOT NULL, map TEXT NOT NULL, riot_name TEXT,
+        agent TEXT NOT NULL, result TEXT NOT NULL, kills INTEGER, deaths INTEGER, assists INTEGER, acs INTEGER, rounds INTEGER NOT NULL,
+        PRIMARY KEY (match_id, puuid)
+      );
+      CREATE VIRTUAL TABLE IF NOT EXISTS msg_fts USING fts5(
+        content, author UNINDEXED, author_id UNINDEXED, channel_id UNINDEXED, message_id UNINDEXED, at UNINDEXED,
+        tokenize = 'unicode61 remove_diacritics 2'
+      );
     `);
+    // Columns added after the first release.
+    const columns = this.db.query<{ name: string }, []>("PRAGMA table_info(activity)").all().map((c) => c.name);
+    if (!columns.includes("night_seconds")) this.db.exec("ALTER TABLE activity ADD COLUMN night_seconds INTEGER NOT NULL DEFAULT 0");
+  }
+
+  // ---- voice: night time, who sat with whom, unbroken sessions
+
+  addNight(userId: string, day: string, seconds: number) {
+    this.db.query("UPDATE activity SET night_seconds = night_seconds + ?3 WHERE user_id = ?1 AND day = ?2").run(userId, day, seconds);
+  }
+
+  /** Time two people spent in the same voice channel; the pair is stored in ID order. */
+  addPair(x: string, y: string, day: string, seconds: number) {
+    const [a, b] = x < y ? [x, y] : [y, x];
+    this.db.query("INSERT INTO voice_pairs (a, b, day, seconds) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (a, b, day) DO UPDATE SET seconds = seconds + ?4").run(a, b, day, seconds);
+  }
+
+  topPairs(sinceDay: string, limit: number): { a: string; b: string; seconds: number }[] {
+    return this.db
+      .query<{ a: string; b: string; seconds: number }, [string, number]>("SELECT a, b, SUM(seconds) AS seconds FROM voice_pairs WHERE day >= ?1 GROUP BY a, b ORDER BY seconds DESC LIMIT ?2")
+      .all(sinceDay, limit);
+  }
+
+  /** Everyone `userId` has shared voice with, and for how long (all time). */
+  companions(userId: string): { userId: string; seconds: number }[] {
+    return this.db
+      .query<{ other: string; seconds: number }, [string]>(
+        "SELECT CASE WHEN a = ?1 THEN b ELSE a END AS other, SUM(seconds) AS seconds FROM voice_pairs WHERE a = ?1 OR b = ?1 GROUP BY other ORDER BY seconds DESC",
+      )
+      .all(userId)
+      .map((r) => ({ userId: r.other, seconds: r.seconds }));
+  }
+
+  /** Extends the member's session if it was still going a minute ago, else starts one. Returns its length in ms. */
+  extendSession(userId: string, now: number, gapMs = 150_000): number {
+    const open = this.db.query<{ start: number; end: number }, [string]>("SELECT start, end FROM voice_sessions WHERE user_id = ?1 ORDER BY start DESC LIMIT 1").get(userId);
+    if (open && now - open.end <= gapMs) {
+      this.db.query("UPDATE voice_sessions SET end = ?3 WHERE user_id = ?1 AND start = ?2").run(userId, open.start, now);
+      return now - open.start;
+    }
+    this.db.query("INSERT OR REPLACE INTO voice_sessions (user_id, start, end) VALUES (?1, ?2, ?3)").run(userId, now - 60_000, now);
+    return 60_000;
+  }
+
+  /** The member's session still going since `sinceMs`, in ms; 0 if none. */
+  currentSessionMs(userId: string, sinceMs: number): number {
+    return this.db.query<{ ms: number | null }, [string, number]>("SELECT MAX(end - start) AS ms FROM voice_sessions WHERE user_id = ?1 AND end >= ?2").get(userId, sinceMs)?.ms ?? 0;
+  }
+
+  longestSessions(sinceMs: number, limit: number): { userId: string; start: number; ms: number }[] {
+    return this.db
+      .query<{ user_id: string; start: number; ms: number }, [number, number]>("SELECT user_id, start, end - start AS ms FROM voice_sessions WHERE end >= ?1 ORDER BY ms DESC LIMIT ?2")
+      .all(sinceMs, limit)
+      .map((r) => ({ userId: r.user_id, start: r.start, ms: r.ms }));
+  }
+
+  /** Per member from `sinceDay` on: voice, night voice, messages; most voice first. */
+  voiceBoard(sinceDay: string): { userId: string; voiceSeconds: number; nightSeconds: number; messages: number }[] {
+    return this.db
+      .query<{ user_id: string; voice: number; night: number; messages: number }, [string]>(
+        "SELECT user_id, SUM(voice_seconds) AS voice, SUM(night_seconds) AS night, SUM(messages) AS messages FROM activity WHERE day >= ?1 GROUP BY user_id ORDER BY voice DESC",
+      )
+      .all(sinceDay)
+      .map((r) => ({ userId: r.user_id, voiceSeconds: r.voice, nightSeconds: r.night, messages: r.messages }));
+  }
+
+  nightSeconds(userId: string, day: string): number {
+    return this.db.query<{ n: number }, [string, string]>("SELECT night_seconds AS n FROM activity WHERE user_id = ?1 AND day = ?2").get(userId, day)?.n ?? 0;
+  }
+
+  /** The member's last active day before `day`, or null. */
+  lastDayBefore(userId: string, day: string): string | null {
+    return this.db.query<{ d: string | null }, [string, string]>("SELECT MAX(day) AS d FROM activity WHERE user_id = ?1 AND day < ?2").get(userId, day)?.d ?? null;
+  }
+
+  // ---- achievements
+
+  /** Records an achievement; true if it's new. */
+  award(userId: string, key: string, at: number): boolean {
+    return this.db.query("INSERT OR IGNORE INTO achievements (user_id, key, at) VALUES (?1, ?2, ?3)").run(userId, key, at).changes > 0;
+  }
+
+  achievements(userId: string): { key: string; at: number }[] {
+    return this.db.query<{ key: string; at: number }, [string]>("SELECT key, at FROM achievements WHERE user_id = ?1 ORDER BY at").all(userId);
+  }
+
+  achievementsSince(sinceMs: number): { userId: string; key: string; at: number }[] {
+    return this.db
+      .query<{ user_id: string; key: string; at: number }, [number]>("SELECT user_id, key, at FROM achievements WHERE at >= ?1 ORDER BY at")
+      .all(sinceMs)
+      .map((r) => ({ userId: r.user_id, key: r.key, at: r.at }));
+  }
+
+  // ---- the message index for /ask (local, full-text)
+
+  isOptedOut(userId: string): boolean {
+    return this.db.query("SELECT 1 FROM optout WHERE user_id = ?1").get(userId) !== null;
+  }
+
+  setOptOut(userId: string, out: boolean) {
+    if (out) {
+      this.db.query("INSERT OR IGNORE INTO optout (user_id) VALUES (?1)").run(userId);
+      this.db.query("DELETE FROM msg_fts WHERE author_id = ?1").run(userId);
+    } else {
+      this.db.query("DELETE FROM optout WHERE user_id = ?1").run(userId);
+    }
+  }
+
+  indexMessage(m: { messageId: string; channelId: string; authorId: string; author: string; at: number; content: string }) {
+    this.db.query("DELETE FROM msg_fts WHERE message_id = ?1").run(m.messageId);
+    this.db.query("INSERT INTO msg_fts (content, author, author_id, channel_id, message_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").run(m.content, m.author, m.authorId, m.channelId, m.messageId, m.at);
+  }
+
+  unindexMessage(messageId: string) {
+    this.db.query("DELETE FROM msg_fts WHERE message_id = ?1").run(messageId);
+  }
+
+  forgetMessagesBefore(atMs: number) {
+    this.db.query("DELETE FROM msg_fts WHERE at < ?1").run(atMs);
+  }
+
+  indexedCount(): number {
+    return this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM msg_fts").get()?.n ?? 0;
+  }
+
+  /** The messages that best match `query` (an FTS5 expression), best first. */
+  searchMessages(query: string, limit: number): { messageId: string; channelId: string; authorId: string; author: string; at: number; content: string }[] {
+    return this.db
+      .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, [string, number]>(
+        "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE msg_fts MATCH ?1 ORDER BY bm25(msg_fts) LIMIT ?2",
+      )
+      .all(query, limit)
+      .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
+  // ---- Valorant matches, from daily-drip's match log
+
+  /** Adds a match row; true if it's new. */
+  addMatch(m: ValorantMatch): boolean {
+    return (
+      this.db
+        .query(
+          `INSERT OR IGNORE INTO valorant_matches (match_id, puuid, at, queue, map, riot_name, agent, result, kills, deaths, assists, acs, rounds)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+        )
+        .run(m.matchId, m.puuid, m.at, m.queue, m.map, m.riotName, m.agent, m.result, m.kills, m.deaths, m.assists, m.acs, m.rounds).changes > 0
+    );
+  }
+
+  matchesSince(sinceMs: number): ValorantMatch[] {
+    return this.db
+      .query<Record<string, any>, [number]>("SELECT * FROM valorant_matches WHERE at >= ?1 ORDER BY at")
+      .all(sinceMs)
+      .map((r) => ({ matchId: r.match_id, puuid: r.puuid, at: r.at, queue: r.queue, map: r.map, riotName: r.riot_name, agent: r.agent, result: r.result, kills: r.kills, deaths: r.deaths, assists: r.assists, acs: r.acs, rounds: r.rounds }));
+  }
+
+  // ---- AI spend and the evening topics already used
+
+  addUsage(day: string, input: number, output: number, cost: number) {
+    this.db
+      .query("INSERT INTO ai_usage (day, calls, input, output, cost) VALUES (?1, 1, ?2, ?3, ?4) ON CONFLICT (day) DO UPDATE SET calls = calls + 1, input = input + ?2, output = output + ?3, cost = cost + ?4")
+      .run(day, input, output, cost);
+  }
+
+  usage(sinceDay: string): { calls: number; input: number; output: number; cost: number } {
+    const r = this.db
+      .query<{ calls: number | null; input: number | null; output: number | null; cost: number | null }, [string]>("SELECT SUM(calls) AS calls, SUM(input) AS input, SUM(output) AS output, SUM(cost) AS cost FROM ai_usage WHERE day >= ?1")
+      .get(sinceDay);
+    return { calls: r?.calls ?? 0, input: r?.input ?? 0, output: r?.output ?? 0, cost: r?.cost ?? 0 };
+  }
+
+  addTopic(text: string, at: number) {
+    this.db.query("INSERT INTO topics (at, text) VALUES (?1, ?2)").run(at, text);
+  }
+
+  recentTopics(limit: number): string[] {
+    return this.db.query<{ text: string }, [number]>("SELECT text FROM topics ORDER BY at DESC LIMIT ?1").all(limit).map((r) => r.text);
   }
 
   close() {
@@ -70,6 +283,14 @@ export class Store {
       )
       .all(sinceDay, limit)
       .map((r) => ({ userId: r.user_id, name: r.name, beans: r.beans, messages: r.messages, voiceSeconds: r.voice, lastDay: r.last }));
+  }
+
+  /** Streaks still alive (checked in on or after `sinceDay`), longest first. */
+  topStreaks(sinceDay: string, limit: number): { userId: string; streak: number }[] {
+    return this.db
+      .query<{ user_id: string; streak: number }, [string, number]>("SELECT user_id, streak FROM checkins WHERE last_day >= ?1 ORDER BY streak DESC LIMIT ?2")
+      .all(sinceDay, limit)
+      .map((r) => ({ userId: r.user_id, streak: r.streak }));
   }
 
   checkin(userId: string): { lastDay: string | null; streak: number } {

@@ -28,6 +28,27 @@ export interface BotConfig {
   greeter: { enabled: boolean; channelId: string; lines: string[] };
   order: { enabled: boolean; menu: Record<string, string[]> };
   customerOfTheDay: { enabled: boolean; roleId: string; channelId: string; hour: number; activeDays: number; lines: string[] };
+  /** Badges for voice and chat habits, announced when earned; /achievements lists them. */
+  achievements: { enabled: boolean; channelId: string | null };
+  /** The week in review, posted once a week (weekday 0 = Sunday), with a few lines from the AI if it's on. */
+  wrapped: { enabled: boolean; channelId: string; weekday: number; hour: number };
+  /** A question or poll each evening to get people talking: from the AI if it's on, else from `prompts`. */
+  evening: { enabled: boolean; channelId: string; hour: number; pollHours: number; about: string; prompts: string[] };
+  /** daily-drip's match log, copied next to this bot by the server: Valorant in Wrapped and /ask. */
+  valorant: { enabled: boolean; matchesFile: string };
+  /** A small Claude model for the barista: /ask over the server's own messages, Wrapped lines, evening topics. */
+  ai: {
+    enabled: boolean;
+    model: string;
+    effort: "low" | "medium" | "high";
+    dailyBudgetUsd: number;
+    pricesPerMillion: { input: number; output: number; cacheRead: number; cacheWrite: number };
+    persona: string;
+    language: string;
+    ask: { enabled: boolean; perUserPerHour: number; snippets: number };
+    /** Messages kept, on this server only, so /ask can find them. Off-limits channels are never kept. */
+    index: { enabled: boolean; excludeChannels: string[]; includeBots: string[]; keepDays: number; backfillPerChannel: number };
+  };
 }
 
 const DEFAULTS: BotConfig = {
@@ -52,22 +73,41 @@ const DEFAULTS: BotConfig = {
   greeter: { enabled: false, channelId: "", lines: ["Welcome to {server}, {user}! ☕"] },
   order: { enabled: false, menu: {} },
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
+  achievements: { enabled: false, channelId: null },
+  valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
+  wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
+  evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
+  ai: {
+    enabled: false,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    dailyBudgetUsd: 0.5,
+    pricesPerMillion: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    persona: "You are the barista of a cosy online café, a Discord server for a group of friends. You're warm, a little cheeky, and brief.",
+    language: "English",
+    ask: { enabled: true, perUserPerHour: 10, snippets: 20 },
+    index: { enabled: true, excludeChannels: [], includeBots: [], keepDays: 365, backfillPerChannel: 1000 },
+  },
 };
 
 const SNOWFLAKE = /^\d{15,25}$/;
+
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The defaults with the file's values laid over them, object by object; lists are replaced whole. "$" keys are notes. */
+function merge(base: unknown, over: unknown): unknown {
+  if (!isPlain(base) || !isPlain(over)) return over === undefined ? base : over;
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(over)) if (!k.startsWith("$")) out[k] = merge(base[k], v);
+  return out;
+}
 
 /** Fills defaults in and checks what each enabled feature needs; throws with every problem at once. */
 export function parseConfig(input: unknown): BotConfig {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("the config must be a JSON object");
   const raw = input as Record<string, any>;
-  const merged = { ...DEFAULTS } as Record<string, any>;
-  for (const [key, value] of Object.entries(raw)) {
-    if (key.startsWith("$")) continue; // "$comment" and the like
-    if (!(key in DEFAULTS)) throw new Error(`unknown setting "${key}"`);
-    const base = (DEFAULTS as unknown as Record<string, unknown>)[key];
-    merged[key] = typeof base === "object" && base !== null && !Array.isArray(base) ? { ...base, ...value } : value;
-  }
-  const c = merged as BotConfig;
+  for (const key of Object.keys(raw)) if (!key.startsWith("$") && !(key in DEFAULTS)) throw new Error(`unknown setting "${key}"`);
+  const c = merge(DEFAULTS, raw) as BotConfig;
   const problems: string[] = [];
   const id = (path: string, v: unknown) => {
     if (typeof v !== "string" || !SNOWFLAKE.test(v)) problems.push(`${path} must be a Discord ID (digits), not ${JSON.stringify(v)}`);
@@ -117,6 +157,24 @@ export function parseConfig(input: unknown): BotConfig {
     id("customerOfTheDay.roleId", c.customerOfTheDay.roleId);
     id("customerOfTheDay.channelId", c.customerOfTheDay.channelId);
     if (!(c.customerOfTheDay.hour >= 0 && c.customerOfTheDay.hour <= 23)) problems.push("customerOfTheDay.hour must be 0-23");
+  }
+  if (c.achievements.enabled && c.achievements.channelId !== null) id("achievements.channelId", c.achievements.channelId);
+  if (c.wrapped.enabled) {
+    id("wrapped.channelId", c.wrapped.channelId);
+    if (!(c.wrapped.weekday >= 0 && c.wrapped.weekday <= 6)) problems.push("wrapped.weekday must be 0 (Sunday) to 6");
+    if (!(c.wrapped.hour >= 0 && c.wrapped.hour <= 23)) problems.push("wrapped.hour must be 0-23");
+  }
+  if (c.evening.enabled) {
+    id("evening.channelId", c.evening.channelId);
+    if (!(c.evening.hour >= 0 && c.evening.hour <= 23)) problems.push("evening.hour must be 0-23");
+    if (!(c.evening.pollHours >= 1 && c.evening.pollHours <= 768)) problems.push("evening.pollHours must be 1-768");
+    if (!c.evening.prompts.length) problems.push("evening.prompts needs at least one, for when the AI is off");
+  }
+  if (c.ai.enabled) {
+    if (!(c.ai.dailyBudgetUsd > 0)) problems.push("ai.dailyBudgetUsd must be more than 0");
+    if (!["low", "medium", "high"].includes(c.ai.effort)) problems.push("ai.effort must be low, medium or high");
+    c.ai.index.excludeChannels.forEach((x, i) => id(`ai.index.excludeChannels[${i}]`, x));
+    c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
   }
   if (problems.length) throw new Error(problems.join("; "));
   return c;
