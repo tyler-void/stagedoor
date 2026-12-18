@@ -7,7 +7,7 @@
 import { ChannelType, EmbedBuilder, Events, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeText } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
-import { dayKey, searchQuery } from "../logic.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 
 const asked = new Map<string, number[]>();
 let backfilling = false;
@@ -70,6 +70,58 @@ async function backfill(ctx: Ctx) {
   ctx.log(`index: backfilled ${total} messages; ${ctx.store.indexedCount()} kept`);
 }
 
+/** What the barista knows about itself: name, model, and what it can do here. */
+function selfKnowledge(ctx: Ctx): string {
+  const c = ctx.config();
+  const since = ctx.store.get("beans.startedAt");
+  const commands = [
+    c.ai.ask.enabled && "/ask (that's you, answering now)",
+    c.beans.enabled && "/beans, /leaderboard and /checkin (coffee beans and café ranks from chat and voice time)",
+    c.achievements.enabled && "/achievements (badges like Night Owl and Ride or Die)",
+    c.order.enabled && "/order (a drink from the menu)",
+    c.wrapped.enabled && "/wrapped (Café Wrapped, the weekly recap, also posted on Sunday nights)",
+    c.evening.enabled && "/topic (a conversation starter, also posted each evening)",
+    c.voiceRooms.enabled && "the ➕ voice lobby that opens a voice room of your own",
+    c.gameRoles.enabled && "game ping roles to pick in a channel",
+    c.bestBrews.enabled && `the best-brews board (${c.bestBrews.threshold} ${c.bestBrews.emoji} reactions)`,
+    c.ai.index.enabled && "/forget-me and /remember-me (whether you keep someone's messages)",
+  ].filter(Boolean);
+  return [
+    `About you: you are ${ctx.client.user?.username ?? "the bot"}, this server's bot, playing the barista.`,
+    `Your answers are written by Claude, model ${c.ai.model}, made by Anthropic, called through the API on the server owner's credits. Say so plainly if asked what you are or which model you run.`,
+    `What you can do here: ${commands.join("; ")}.`,
+    since ? `You started counting chat and voice activity on ${dayKey(new Date(Number(since)), c.timeZone)}; activity numbers only go back that far. Message search covers older chat history too.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** One member, as the bot knows them: names, roles, tenure, activity, badges, voice company. */
+function profileOf(ctx: Ctx, userId: string, isAsker: boolean): string {
+  const c = ctx.config();
+  const guild = ctx.guild();
+  const m = guild.members.cache.get(userId);
+  if (!m) return `- <@${userId}>: not in the server any more.`;
+  const names = [...new Set([m.nickname, m.user.globalName, m.user.username].filter(Boolean))];
+  const roles = m.roles.cache.filter((r) => r.id !== guild.id && !r.managed).sort((a, b) => b.position - a.position).map((r) => r.name);
+  const week = ctx.store.totals(userId, daysBefore(ctx.now(), c.timeZone, 6));
+  const all = ctx.store.totals(userId, "0000-00-00");
+  const rank = rankFor(ctx.store.totals(userId, daysBefore(ctx.now(), c.timeZone, c.beans.windowDays - 1)).beans, c.beans.ranks);
+  const badgeNames = new Map(ACHIEVEMENTS.map((a) => [a.key, a.name]));
+  const badges = ctx.store.achievements(userId).map((a) => badgeNames.get(a.key) ?? a.key);
+  const company = ctx.store
+    .companions(userId)
+    .slice(0, 3)
+    .map((p) => `${guild.members.cache.get(p.userId)?.displayName ?? "someone"} (${duration(p.seconds)})`);
+  const streak = ctx.store.checkin(userId).streak;
+  return [
+    `- <@${userId}> "${m.displayName}"${isAsker ? " (the person asking)" : ""}: also known as ${names.join(", ")}.`,
+    `  Roles: ${roles.join(", ") || "none"}. In the server since ${m.joinedAt ? dayKey(m.joinedAt, c.timeZone) : "?"}.${rank ? ` Café rank: ${rank.name}.` : ""}`,
+    `  This week: ${duration(week.voiceSeconds)} in voice, ${week.messages} messages. Since counting began: ${duration(all.voiceSeconds)} in voice, ${all.messages} messages${all.lastDay ? `, last active ${all.lastDay}` : ""}. Messages on record for search: ${ctx.store.messageCountBy(userId)}.`,
+    `  Badges: ${badges.join(", ") || "none yet"}.${streak > 1 ? ` Check-in streak: ${streak}.` : ""}${company.length ? ` Most voice time with: ${company.join(", ")}.` : ""}`,
+  ].join("\n");
+}
+
 function underLimit(ctx: Ctx, userId: string): boolean {
   const hourAgo = ctx.now().getTime() - 3_600_000;
   const times = (asked.get(userId) ?? []).filter((t) => t > hourAgo);
@@ -116,38 +168,59 @@ export const barista: Feature = {
         return;
       }
       await i.deferReply();
-      const query = searchQuery(question);
-      const hits = query ? ctx.store.searchMessages(query, c.ai.ask.snippets) : [];
-      const channelName = (id: string) => (id === "valorant" ? "valorant-matches" : (ctx.guild().channels.cache.get(id)?.name ?? "a channel"));
-      const snippets = hits.map((h, n) => `[${n + 1}] (#${channelName(h.channelId)}, ${h.author}, ${dayKey(new Date(h.at), c.timeZone)}) ${h.content.replace(/\s+/g, " ").slice(0, 300)}`);
+      const guild = ctx.guild();
+      const names = {
+        user: (id: string) => guild.members.cache.get(id)?.displayName ?? ctx.store.totals(id, "0000-00-00").name ?? "someone",
+        role: (id: string) => guild.roles.cache.get(id)?.name ?? "a role",
+        channel: (id: string) => (id === "valorant" ? "valorant-matches" : (guild.channels.cache.get(id)?.name ?? "a channel")),
+      };
+      const plainQuestion = untag(question, names);
+
+      // Who the question is about, and what the bot knows about them.
+      const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
+      const about = peopleIn(question, people);
+      const asker = guild.members.cache.get(i.user.id);
+
+      // Snippets: the best matches overall, plus each person's best matches and latest messages.
+      const query = searchQuery(plainQuestion);
+      const seen = new Set<string>();
+      const hits = [
+        ...(query ? ctx.store.searchMessages(query, c.ai.ask.snippets) : []),
+        ...about.flatMap((id) => [...(query ? ctx.store.messagesBy(id, query, 5) : []), ...ctx.store.messagesBy(id, null, 8)]),
+      ].filter((h) => !seen.has(h.messageId) && seen.add(h.messageId)).slice(0, c.ai.ask.snippets + 12);
+      const snippets = hits.map((h, n) => `[${n + 1}] (#${names.channel(h.channelId)}, ${h.author}, ${dayKey(new Date(h.at), c.timeZone)}) ${untag(h.content, names).replace(/\s+/g, " ").slice(0, 300)}`);
+      const profiles = [...about, ...(asker && !about.includes(asker.id) ? [asker.id] : [])].map((id) => profileOf(ctx, id, id === i.user.id));
       try {
         const answer = await writeText(
           ctx,
           "ask",
           [
-            "A member is asking you something in the server. Below their question are snippets from the server's own chat history and Valorant match log, found by a keyword search: they may or may not be relevant.",
-            "When snippets answer the question, answer from them and cite them like [2]. Don't invent who said or did what.",
-            "When they don't, say you don't remember that from the café, and if it's a general question, answer it briefly anyway.",
-            "Keep it under 120 words. Plain Discord markdown, no headings.",
+            selfKnowledge(ctx),
+            "",
+            "A member is asking you something. You get: profiles of the people the question is about (from the bot's own records: reliable), and snippets from the server's chat history and Valorant match log, found by a keyword search (they may or may not be relevant).",
+            "To say who someone is, use their profile: their names, roles, how long they've been here, how active they are, who they hang out with, and what their messages show about them. Be playful, never mean, and don't speculate about private matters.",
+            "When snippets help, cite them like [2]. Never invent who said or did what. When nothing answers it, say so; if it's a general question, answer it briefly anyway.",
+            "Refer to members by their tag, like <@123>, as given in the profiles. Under 120 words. Plain Discord markdown, no headings.",
           ].join("\n"),
-          `Question from ${i.member && "displayName" in i.member ? i.member.displayName : i.user.username}: ${question}\n\nSnippets:\n${snippets.join("\n") || "(none found)"}`,
+          [
+            `Question from ${asker?.displayName ?? i.user.username} (<@${i.user.id}>): ${plainQuestion}`,
+            `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
+            `Snippets:\n${snippets.join("\n") || "(none found)"}`,
+          ].join("\n\n"),
         );
-        const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => hits[n - 1]);
-        const links = cited
-          .map((n) => {
-            const h = hits[n - 1]!;
-            return h.channelId === "valorant" ? `[${n}] match log` : `[${n}] https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId}`;
-          })
-          .slice(0, 6);
+        const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => hits[n - 1]).slice(0, 8);
+        const sources = cited.map((n) => {
+          const h = hits[n - 1]!;
+          return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
+        });
         await i.editReply({
           embeds: [
             new EmbedBuilder()
               .setColor(0x8b5a2b)
-              .setAuthor({ name: `☕ ${question.slice(0, 200)}` })
-              .setDescription(answer.slice(0, 3800))
-              .setFooter({ text: links.length ? "Sources below" : `Searched ${ctx.store.indexedCount()} messages` }),
+              .setAuthor({ name: `☕ ${plainQuestion.slice(0, 200)}` })
+              .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# Sources: ${sources.join(" · ")}` : ""}`)
+              .setFooter({ text: `${c.ai.model} · searched ${ctx.store.indexedCount()} messages` }),
           ],
-          content: links.length ? links.join("\n") : undefined,
           allowedMentions: { parse: [] },
         });
       } catch (err) {

@@ -193,6 +193,21 @@ export class Store {
     return this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM msg_fts").get()?.n ?? 0;
   }
 
+  /** One member's messages: the best matches for `query`, or with no query the latest. */
+  messagesBy(authorId: string, query: string | null, limit: number): { messageId: string; channelId: string; authorId: string; author: string; at: number; content: string }[] {
+    const sql = query
+      ? "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE msg_fts MATCH ?1 AND author_id = ?2 ORDER BY bm25(msg_fts) LIMIT ?3"
+      : "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE author_id = ?2 AND ?1 IS NULL ORDER BY CAST(at AS INTEGER) DESC LIMIT ?3";
+    return this.db
+      .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, [string | null, string, number]>(sql)
+      .all(query, authorId, limit)
+      .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
+  messageCountBy(authorId: string): number {
+    return this.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM msg_fts WHERE author_id = ?1").get(authorId)?.n ?? 0;
+  }
+
   /** The messages that best match `query` (an FTS5 expression), best first. */
   searchMessages(query: string, limit: number): { messageId: string; channelId: string; authorId: string; author: string; at: number; content: string }[] {
     return this.db

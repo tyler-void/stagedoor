@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseConfig } from "../bot/config.ts";
-import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, hourIn, isNight, matchSentence, nextRank, nextStreak, parseMatchLine, type Rank, rankChanges, rankFor, searchQuery } from "../bot/logic.ts";
+import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, hourIn, isNight, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
 import { Store } from "../bot/store.ts";
 
 const RANKS: Rank[] = [
@@ -203,4 +203,33 @@ test("config: nested settings keep their defaults when only some are given", () 
   expect(c.ai.model).toBe("claude-haiku-5-5");
   expect(c.ai.pricesPerMillion.output).toBe(0.5);
   expect(() => parseConfig({ guildId: "100000000000000000", ai: { enabled: true, dailyBudgetUsd: 0 } })).toThrow("dailyBudgetUsd");
+});
+
+test("people in a question: tags, then names with accents and case ignored, longest first", () => {
+  const people = [
+    { id: "1", names: ["khengyun", "hàn xẻng", null] },
+    { id: "2", names: ["wwhite.monsterr", "WHITE MONSTER"] },
+    { id: "3", names: ["an", "Hàn"] }, // "an" is too short; "Hàn" is a weaker match than "hàn xẻng"
+    { id: "4", names: ["sally", "Sally Brown"] },
+  ];
+  expect(peopleIn("thằng hàn xẻng ở đâu", people)).toEqual(["1", "3"]);
+  expect(peopleIn("han xeng la ai", people)).toEqual(["1", "3"]);
+  expect(peopleIn("còn <@2> là ai", people)).toEqual(["2"]);
+  expect(peopleIn("ai chơi hay hơn, Sally hay white monster?", people)).toEqual(["2", "4"]);
+  expect(peopleIn("an com chua", people)).toEqual([]);
+  expect(foldName("Đặng  Tiến!!")).toBe("dang tien");
+  expect(untag("<@1> ping <@&9> in <#5>", { user: () => "sam", role: () => "Mods", channel: () => "general" })).toBe("@sam ping @Mods in #general");
+});
+
+test("store: one member's messages, latest first or best match, and their count", () => {
+  const s = new Store(":memory:");
+  const msg = (id: string, authorId: string, at: number, content: string) => ({ messageId: id, channelId: "c", authorId, author: authorId, at, content });
+  s.indexMessage(msg("1", "kheng", 100, "tối nay rank không"));
+  s.indexMessage(msg("2", "kheng", 300, "ăn phở đi"));
+  s.indexMessage(msg("3", "kheng", 200, "rank xong đi ăn"));
+  s.indexMessage(msg("4", "sam", 400, "rank rank rank"));
+  expect(s.messagesBy("kheng", null, 2).map((m) => m.messageId)).toEqual(["2", "3"]);
+  expect(s.messagesBy("kheng", '"rank"', 5).map((m) => m.messageId).sort()).toEqual(["1", "3"]);
+  expect(s.messageCountBy("kheng")).toBe(3);
+  s.close();
 });

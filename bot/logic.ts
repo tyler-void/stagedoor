@@ -203,3 +203,41 @@ export function matchSentence(m: { riotName: string | null; agent: string; map: 
   const acs = m.acs === null ? "" : `, ACS ${m.acs}`;
   return `Valorant ${m.queue} on ${m.map}, ${dayKey(new Date(m.at), timeZone)}: ${m.riotName ?? "a member"} played ${m.agent} and ${m.result === "win" ? "won" : m.result === "loss" ? "lost" : "drew"}${kda}${acs}.`;
 }
+
+/** A name folded for matching: lower case, no accents (đ → d), words separated by single spaces. */
+export function foldName(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/**
+ * The members a question is about: everyone tagged in it, then everyone one of whose names (display
+ * name, global name, username) appears in it as whole words, accents and case ignored. Names shorter
+ * than 3 letters are too easy to hit by accident and are skipped.
+ */
+export function peopleIn(question: string, people: { id: string; names: (string | null | undefined)[] }[], max = 3): string[] {
+  const found = [...question.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string);
+  const text = ` ${foldName(question)} `;
+  const scored: { id: string; length: number }[] = [];
+  for (const p of people) {
+    if (found.includes(p.id)) continue;
+    const best = Math.max(0, ...p.names.map((n) => foldName(n ?? "")).filter((n) => n.length >= 3 && text.includes(` ${n} `)).map((n) => n.length));
+    if (best) scored.push({ id: p.id, length: best });
+  }
+  // Longer names first: "han xeng" is a better match than a stray "han".
+  return [...found, ...scored.sort((a, b) => b.length - a.length).map((s) => s.id)].slice(0, max);
+}
+
+/** Discord's <@id>, <@&id> and <#id> tags as readable names. */
+export function untag(text: string, names: { user(id: string): string; role(id: string): string; channel(id: string): string }): string {
+  return text
+    .replace(/<@!?(\d+)>/g, (_, id: string) => `@${names.user(id)}`)
+    .replace(/<@&(\d+)>/g, (_, id: string) => `@${names.role(id)}`)
+    .replace(/<#(\d+)>/g, (_, id: string) => `#${names.channel(id)}`);
+}

@@ -92,6 +92,34 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 
 Run it with Docker: put `DISCORD_TOKEN` in `.env` (see `.env.example`) and the settings in `config/bot.json`, then `docker compose up -d --build`. The container is read-only, has no ports, and keeps its data in a volume. It needs the Server Members and Message Content intents (`stagedoor intents on members message-content`).
 
+## TODO
+
+The bot runs, and `/ask` answers from a first version of its search. What it can't do well yet:
+
+### `/ask`: search over the whole server's history
+
+- [ ] **Index the whole history, not the last 1,000 messages per channel.** The first backfill stopped at `backfillPerChannel` (1,000) and dropped anything older than `keepDays` (365), so it holds about 1,500 messages. Backfill every channel to its first message (resumable, with progress kept in the store, gentle on rate limits), and keep everything by default.
+- [ ] **Forum posts and threads.** The backfill reads text and announcement channels only: forum posts (e.g. 🏗・cong-ty-xay-dung, 💖・donate) and active and archived threads are missing.
+- [ ] **Who said it, by ID, under today's name.** Each message keeps its author's ID, but the name stored is the one from when it was indexed. Show the current name (or "left the server"), and let `/ask` answer per member over their whole time here: first and latest message, messages per year, favourite channels, words and emoji they use most.
+- [ ] **Know the people from the start.** Activity (beans, voice, badges) only counts from when the bot started. Rebuild message counts per member per day from the history, so profiles and Wrapped have a past.
+
+### Ranking
+
+- [ ] **No reranking yet.** Results are SQLite FTS5's BM25 over the question's words joined with `OR`, nothing more. Add: a boost when the words appear next to each other (`NEAR`, phrases), a recency boost, more weight for messages by the people the question is about, and then a rerank of the top ~50 by a small model (Claude Haiku: one cheap call) or by local embeddings.
+- [ ] **Neighbouring messages.** A hit is shown alone; add the messages just before and after it, since a reply is often only clear next to what it answers.
+- [ ] **An eval set.** 30-50 real questions with the messages that should answer them, to see whether each change helps (search hit rate and answer quality), instead of guessing.
+
+### Vietnamese
+
+- [ ] **Accents are thrown away.** The tokenizer is `unicode61 remove_diacritics 2`: typing without accents works, but different words become the same (`ma`, `má`, `mà`, `mã`, `mạ` all match `ma`). Index both forms and rank exact-accent matches higher.
+- [ ] **Words are split into syllables.** Vietnamese words are often two or more syllables (`hàn xẻng`, `cà phê`, `rớt rank`), and each syllable is searched on its own. Match multi-syllable phrases (FTS phrase queries, or word segmentation such as a VnCoreNLP-style segmenter) and prefer messages where they appear together.
+- [ ] **Chat shorthand and teen code.** `ko`/`k`/`hông` = không, `dc`/`đc` = được, `j` = gì, `vs` = với, `nma` = nhưng mà, `bt` = bình thường, `ae` = anh em… Normalize both the index and the question with a small dictionary the server can add to.
+- [ ] **Stopwords.** The list is short and hand-made; tune it on the server's own messages.
+
+### Friends testing
+
+- [ ] Try `/ask` with real questions ("X là ai", "ai hay chơi Jett", "hôm nào đi xem phim", questions without accents, with shorthand, about old events), and note the ones that miss: they become the eval set above.
+
 ## License
 
 [MIT](./LICENSE)
