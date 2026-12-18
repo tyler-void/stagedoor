@@ -1,0 +1,9 @@
+node_modules
+data
+.env
+.env.*
+config/bot.json
+stagedoor-backup-*.json
+.git
+test
+src

@@ -439,3 +439,13 @@ test("server export/import: roles and who has them round-trip, so a backup undoe
   expect(d.state.server!.members[1]!.roles).toEqual([GAMERS]);
   expect((await run(["server", "import", backup, "--yes"], d)).out).toContain("already matches");
 });
+
+test("server channel permissions: a role's allow and deny in one channel, or --reset", async () => {
+  const d = fakeDiscord();
+  const r = await run(["server", "channel", "permissions", "general", "--role", "@everyone", "--deny", "SendMessages", "--allow", "ViewChannel", "--dry-run"], d);
+  expect(r.out).toContain("Would set @everyone in general: +ViewChannel -SendMessages");
+  expect(r.out).toContain(`[dry run] PUT /channels/200000000000000002/permissions/${GUILD_ID} {"type":0,"allow":"1024","deny":"2048"}`);
+  const reset = await run(["server", "channel", "permissions", "#general", "--role", "Mods", "--reset", "--dry-run"], d);
+  expect(reset.out).toContain(`[dry run] DELETE /channels/200000000000000002/permissions/${MODS}`);
+  expect((await run(["server", "channel", "permissions", "general", "--role", "Mods", "--allow", "SendMessages", "--deny", "SendMessages"], d)).code).toBe(1);
+});

@@ -1,15 +1,22 @@
 {
   "name": "stagedoor",
   "version": "0.1.0",
-  "description": "The Discord Developer Portal from the terminal, for developers and AI agents",
+  "description": "Run a Discord server and its bot from the terminal, for people and AI agents",
   "type": "module",
-  "bin": { "stagedoor": "src/cli.ts" },
+  "bin": {
+    "stagedoor": "src/cli.ts"
+  },
   "scripts": {
     "test": "bun test",
+    "bot": "bun bot/main.ts",
+    "report": "bun bot/report.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1"
   }
 }

@@ -1,0 +1,41 @@
+# mini-monster on a server: one container, outbound connections only, no ports.
+#
+#   .env              next to this file, mode 600: DISCORD_TOKEN=... (see .env.example)
+#   config/bot.json   next to this file: the settings (config/bot.example.json shows every field).
+#                     The bot rereads it when it changes: edit it on the server, no redeploy needed.
+#
+# Both are gitignored. The container runs as uid 1000 and only reads config/.
+
+name: mini-monster
+
+services:
+  mini-monster:
+    build: .
+    image: mini-monster:${IMAGE_TAG:-local}
+    container_name: ${CONTAINER_NAME:-mini-monster}
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?set DISCORD_TOKEN in .env}
+      DEPLOY_SHA: ${DEPLOY_SHA:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - mini-monster-data:/app/data
+      - ./config:/app/config:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  mini-monster-data:

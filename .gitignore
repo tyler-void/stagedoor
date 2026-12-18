@@ -3,3 +3,6 @@ node_modules/
 .env.*
 # server backups and layouts hold member IDs and names
 stagedoor-backup-*.json
+# mini-monster: the real settings and data stay on the server
+config/bot.json
+data/

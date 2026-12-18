@@ -8,8 +8,9 @@ import type { Command, Context, OptionSpec, Result } from "./commands.ts";
 import { UsageError } from "./errors.ts";
 
 export type Opts = Record<string, string | boolean | undefined>;
+export type Channel = { id: string; name: string; type: number; parent_id?: string | null; position: number; permission_overwrites?: { id: string; type: number; allow: string; deny: string }[] };
 export type Guild = { id: string; name: string; owner_id: string; approximate_member_count?: number; approximate_presence_count?: number };
-type Channel = { id: string; name: string; type: number; parent_id?: string | null; position: number };
+
 export type Member = { user: { id: string; username: string; global_name?: string | null; bot?: boolean }; nick?: string | null; roles?: string[]; joined_at?: string | null };
 export type Role = { id: string; name: string; color: number; permissions: string; position: number; hoist: boolean; mentionable: boolean; managed: boolean };
 
@@ -36,7 +37,7 @@ export async function resolveGuild(ctx: Context, o: Opts, fallback?: string): Pr
 }
 
 export const getGuild = (ctx: Context, id: string) => ctx.api.request<Guild>("GET", `/guilds/${id}?with_counts=true`);
-const getChannels = (ctx: Context, id: string) => ctx.api.request<Channel[]>("GET", `/guilds/${id}/channels`);
+export const getChannels = (ctx: Context, id: string) => ctx.api.request<Channel[]>("GET", `/guilds/${id}/channels`);
 
 export async function getMembers(ctx: Context, guildId: string): Promise<Member[]> {
   const all: Member[] = [];
@@ -70,7 +71,7 @@ export function findMember(members: Member[], key: string): Member {
 }
 
 /** A channel by ID, name or #name (case ignored); `kinds` limits it to some types. */
-function findChannel(channels: Channel[], key: string, kinds?: number[]): Channel {
+export function findChannel(channels: Channel[], key: string, kinds?: number[]): Channel {
   const pool = kinds ? channels.filter((c) => kinds.includes(c.type)) : channels;
   const byId = pool.find((c) => c.id === key);
   if (byId) return byId;

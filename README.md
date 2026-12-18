@@ -1,6 +1,13 @@
 # stagedoor
 
-The Discord Developer Portal from the terminal. The portal is the front of house; this is the side entrance, for developers and for AI agents that would rather not click through a web page to flip an intent, change an icon or clear stale slash commands.
+Run a Discord server, and the app behind its bot, from the terminal, for people and for AI agents. The portal and the server settings are the front of house; this is the side entrance.
+
+Two halves:
+
+- **The CLI** makes one-off changes: the app and its intents, slash commands, and a server's channels, roles, permissions and nicknames, each one previewable with `--dry-run` and undoable from a backup.
+- **[mini-monster](#mini-monster-the-bot)**, a bot that stays online for what needs someone there all the time: ranks earned in voice and chat, voice rooms on demand, game roles, a hall of fame, greetings.
+
+[AGENTS.md](AGENTS.md) is how an agent should use both: look, back up, propose, preview, then apply what the person approved.
 
 It works with your application's **bot token**, through Discord's documented API, so it can do what that token is allowed to do:
 
@@ -64,7 +71,26 @@ Discord sets limits that no bot gets around: nobody can change the **server owne
 
 ## Development
 
-`bun test` runs the CLI end to end against a fake Discord; `bun run typecheck`. No runtime dependencies.
+`bun test` runs the CLI end to end against a fake Discord, and the bot's rules, store and settings on their own; `bun run typecheck`. The CLI has no runtime dependencies; the bot uses discord.js.
+
+## mini-monster, the bot
+
+Everything is switched on, and pointed at roles and channels, in one settings file (`config/bot.json`; [the example](config/bot.example.json) shows every field). The bot rereads it when it changes, so a feature can be turned on or moved without a redeploy.
+
+| Feature | What it does |
+| --- | --- |
+| `voice` | Counts time in voice, for people who can hear and aren't alone in the channel |
+| `beans` | Coffee beans for chatting (once a minute), voice time and a daily `/checkin` streak. Beans over the last 30 days set a rank role, which the bot gives and, after its first 30 days watching, takes away. `/beans`, `/leaderboard` |
+| `voiceRooms` | Join the lobby channel and get a voice room of your own, deleted once it's empty |
+| `gameRoles` | A message with a button per game: press to get that game's ping role |
+| `bestBrews` | Messages with enough ☕ reactions are copied to a hall-of-fame channel |
+| `greeter` | A random welcome line for each new member |
+| `order` | `/order` a drink from the café's menu, for yourself or someone else |
+| `customerOfTheDay` | Each morning, a role for one member who was around that week |
+
+`bun bot/report.ts` prints recent activity per member as JSON (read-only), for deciding what to change.
+
+Run it with Docker: put `DISCORD_TOKEN` in `.env` (see `.env.example`) and the settings in `config/bot.json`, then `docker compose up -d --build`. The container is read-only, has no ports, and keeps its data in a volume. It needs the Server Members and Message Content intents (`stagedoor intents on members message-content`).
 
 ## License
 

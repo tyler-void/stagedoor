@@ -1,0 +1,159 @@
+// Coffee beans: members earn them by talking (once a minute at most), by spending time in voice
+// with other people, and by checking in each day. Beans in the last `windowDays` decide a member's
+// café rank, a role the bot gives and takes away itself.
+
+import { EmbedBuilder, Events, type GuildMember, MessageFlags, SlashCommandBuilder } from "discord.js";
+import type { Ctx, Feature } from "../context.ts";
+import { checkinBeans, countedVoice, dayKey, daysBefore, duration, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
+
+const lastEarned = new Map<string, number>();
+
+const displayName = (m: GuildMember) => m.displayName || m.user.username;
+
+/** Days the bot has been counting, from its first start (kept in the store). */
+function watchedDays(ctx: Ctx): number {
+  const since = ctx.store.get("beans.startedAt");
+  return since ? (ctx.now().getTime() - Number(since)) / 86_400_000 : 0;
+}
+
+/** Brings members' rank roles in line with their beans in the window. */
+export async function updateRanks(ctx: Ctx, userIds: Iterable<string>) {
+  const c = ctx.config().beans;
+  if (!c.enabled || c.ranks.length === 0) return;
+  const guild = ctx.guild();
+  const since = daysBefore(ctx.now(), ctx.config().timeZone, c.windowDays - 1);
+  const demote = c.demote && watchedDays(ctx) >= c.windowDays;
+  for (const userId of userIds) {
+    const member = guild.members.cache.get(userId) ?? (await guild.members.fetch(userId).catch(() => null));
+    if (!member || member.user.bot) continue;
+    const beans = ctx.store.totals(userId, since).beans;
+    const target = rankFor(beans, c.ranks);
+    const { add, remove } = rankChanges([...member.roles.cache.keys()], target, c.ranks, demote);
+    if (add.length === 0 && remove.length === 0) continue;
+    try {
+      if (remove.length) await member.roles.remove(remove, "café rank");
+      if (add.length) await member.roles.add(add, "café rank");
+      ctx.log(`rank: ${member.user.username} → ${target?.name ?? "(none)"} (${beans} beans)`);
+      if (add.length && target && c.announceChannelId) {
+        const channel = guild.channels.cache.get(c.announceChannelId);
+        if (channel?.isTextBased()) await channel.send({ content: `🎉 ${member} is now **${target.name}**! (${beans} beans this month)`, allowedMentions: { users: [member.id] } });
+      }
+    } catch (err) {
+      ctx.log(`rank: couldn't update ${member.user.username}: ${(err as Error).message}`);
+    }
+  }
+}
+
+export const beans: Feature = {
+  name: "beans",
+
+  commands(config) {
+    if (!config.beans.enabled) return [];
+    return [
+      new SlashCommandBuilder()
+        .setName("beans")
+        .setDescription("Your coffee beans, café rank and time at the café")
+        .addUserOption((o) => o.setName("member").setDescription("Someone else's instead")),
+      new SlashCommandBuilder()
+        .setName("leaderboard")
+        .setDescription("The café's most loyal customers")
+        .addStringOption((o) => o.setName("period").setDescription("Which period (default: this week)").addChoices({ name: "this week", value: "7" }, { name: "this month", value: "30" }, { name: "all time", value: "all" })),
+      new SlashCommandBuilder().setName("checkin").setDescription("Clock in at the café: beans every day, more for a streak"),
+    ].map((b) => b.toJSON());
+  },
+
+  command: {
+    async beans(ctx, i) {
+      const c = ctx.config();
+      const user = i.options.getUser("member") ?? i.user;
+      const window = ctx.store.totals(user.id, daysBefore(ctx.now(), c.timeZone, c.beans.windowDays - 1));
+      const week = ctx.store.totals(user.id, daysBefore(ctx.now(), c.timeZone, 6));
+      const all = ctx.store.totals(user.id, "0000-00-00");
+      const rank = rankFor(window.beans, c.beans.ranks);
+      const next = nextRank(window.beans, c.beans.ranks);
+      const streak = ctx.store.checkin(user.id);
+      const embed = new EmbedBuilder()
+        .setColor(0x8b5a2b)
+        .setAuthor({ name: user.displayName ?? user.username, iconURL: user.displayAvatarURL() })
+        .setTitle(`☕ ${rank?.name ?? "Walk-in customer"}`)
+        .setDescription(next ? `**${window.beans}** beans in the last ${c.beans.windowDays} days · ${next.beans - window.beans} more for **${next.name}**` : `**${window.beans}** beans in the last ${c.beans.windowDays} days · top rank!`)
+        .addFields(
+          { name: "This week", value: `${week.beans} beans · 🎙️ ${duration(week.voiceSeconds)} · 💬 ${week.messages}`, inline: false },
+          { name: "All time", value: `${all.beans} beans · 🎙️ ${duration(all.voiceSeconds)} · 💬 ${all.messages}`, inline: false },
+          { name: "Check-in streak", value: streak.lastDay ? `🔥 ${streak.streak} day${streak.streak === 1 ? "" : "s"} (last: ${streak.lastDay})` : "never checked in: try /checkin", inline: false },
+        );
+      await i.reply({ embeds: [embed] });
+    },
+
+    async leaderboard(ctx, i) {
+      const c = ctx.config();
+      const period = i.options.getString("period") ?? "7";
+      const since = period === "all" ? "0000-00-00" : daysBefore(ctx.now(), c.timeZone, Number(period) - 1);
+      const rows = ctx.store.leaderboard(since, 10);
+      const medal = ["🥇", "🥈", "🥉"];
+      const lines = rows.map((r, n) => `${medal[n] ?? `\`${n + 1}.\``} <@${r.userId}> · **${r.beans}** beans · 🎙️ ${duration(r.voiceSeconds)} · 💬 ${r.messages}`);
+      const title = period === "all" ? "all time" : period === "7" ? "this week" : "this month";
+      await i.reply({
+        embeds: [new EmbedBuilder().setColor(0x8b5a2b).setTitle(`☕ Most loyal customers, ${title}`).setDescription(lines.join("\n") || "Nobody yet. The café just opened!")],
+        allowedMentions: { users: [] },
+      });
+    },
+
+    async checkin(ctx, i) {
+      const c = ctx.config();
+      const today = dayKey(ctx.now(), c.timeZone);
+      const before = ctx.store.checkin(i.user.id);
+      const streak = nextStreak(before.lastDay, before.streak, today);
+      if (streak === null) {
+        await i.reply({ content: `You already clocked in today ☕ (streak: 🔥 ${before.streak}). Come back tomorrow!`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const earned = checkinBeans(streak, c.beans.checkinBase, c.beans.checkinStreakBonus);
+      ctx.store.setCheckin(i.user.id, today, streak);
+      ctx.store.add(i.user.id, today, { beans: earned }, i.user.username);
+      await i.reply(`☕ ${i.user} clocked in! +${earned} beans · streak 🔥 ${streak}${streak > 1 && streak % 7 === 0 ? " · a whole week, the next coffee's on the house!" : ""}`);
+      await updateRanks(ctx, [i.user.id]);
+    },
+  },
+
+  attach(ctx) {
+    ctx.client.on(Events.MessageCreate, async (message) => {
+      const c = ctx.config();
+      if (!c.beans.enabled || message.guildId !== c.guildId || message.author.bot || message.system) return;
+      const now = ctx.now();
+      const cooledDown = now.getTime() - (lastEarned.get(message.author.id) ?? 0) >= c.beans.messageCooldownSeconds * 1000;
+      if (cooledDown) lastEarned.set(message.author.id, now.getTime());
+      ctx.store.add(message.author.id, dayKey(now, c.timeZone), { messages: 1, beans: cooledDown ? c.beans.perMessage : 0 }, message.author.username);
+      if (cooledDown) await updateRanks(ctx, [message.author.id]);
+    });
+  },
+
+  async sync(ctx) {
+    if (ctx.config().beans.enabled && !ctx.store.get("beans.startedAt")) ctx.store.set("beans.startedAt", String(ctx.now().getTime()));
+  },
+
+  async everyMinute(ctx) {
+    const c = ctx.config();
+    const guild = ctx.guild();
+    if (c.voice.enabled) {
+      const ignore = new Set([...c.voice.ignoreChannels, ...(guild.afkChannelId ? [guild.afkChannelId] : [])]);
+      const seats = guild.voiceStates.cache
+        .filter((s) => s.channelId !== null)
+        .map((s) => ({ userId: s.id, channelId: s.channelId as string, bot: Boolean(s.member?.user.bot), deaf: Boolean(s.selfDeaf || s.serverDeaf) }));
+      const counted = countedVoice(seats, c.voice.minHumans, ignore);
+      const day = dayKey(ctx.now(), c.timeZone);
+      for (const userId of counted) {
+        const member = guild.members.cache.get(userId);
+        ctx.store.add(userId, day, { voiceSeconds: 60, beans: c.beans.enabled ? c.beans.perVoiceMinute : 0 }, member ? displayName(member) : undefined);
+      }
+      await updateRanks(ctx, counted);
+    }
+    // Once an hour, everyone who holds a rank or has beans in the window, so ranks fall as days pass.
+    if (ctx.now().getMinutes() === 0 && c.beans.enabled) {
+      const since = daysBefore(ctx.now(), c.timeZone, c.beans.windowDays - 1);
+      const rankRoles = new Set(c.beans.ranks.map((r) => r.roleId));
+      const holders = guild.members.cache.filter((m) => m.roles.cache.some((r) => rankRoles.has(r.id))).map((m) => m.id);
+      await updateRanks(ctx, new Set([...holders, ...ctx.store.leaderboard(since).map((r) => r.userId)]));
+    }
+  },
+};

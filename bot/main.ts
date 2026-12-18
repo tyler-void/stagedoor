@@ -1,0 +1,154 @@
+#!/usr/bin/env bun
+// mini-monster: the always-on half of stagedoor. The CLI makes one-off changes to a server; this
+// bot runs the features that need someone there all the time: café ranks from voice and chat,
+// voice rooms, game roles, the best-brews board, the greeter, /order and the customer of the day.
+//
+//   DISCORD_TOKEN   the bot's token (required)
+//   BOT_CONFIG      its settings file (default config/bot.json); reread when it changes
+//   DATA_DIR        where it keeps bot.sqlite (default data)
+
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { Client, Events, GatewayIntentBits, MessageFlags, Partials } from "discord.js";
+import { type BotConfig, parseConfig } from "./config.ts";
+import type { Ctx, Feature } from "./context.ts";
+import { beans } from "./features/beans.ts";
+import { bestBrews } from "./features/bestBrews.ts";
+import { cafe } from "./features/cafe.ts";
+import { gameRoles } from "./features/gameRoles.ts";
+import { rooms } from "./features/rooms.ts";
+import { Store } from "./store.ts";
+
+const FEATURES: Feature[] = [beans, rooms, gameRoles, bestBrews, cafe];
+
+const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
+
+const token = process.env.DISCORD_TOKEN;
+if (!token) {
+  console.error("Set DISCORD_TOKEN (the bot's token).");
+  process.exit(1);
+}
+const configPath = process.env.BOT_CONFIG ?? "config/bot.json";
+const dataDir = process.env.DATA_DIR ?? "data";
+mkdirSync(dataDir, { recursive: true });
+
+const readConfig = () => parseConfig(JSON.parse(readFileSync(configPath, "utf8")));
+let config: BotConfig;
+try {
+  config = readConfig();
+} catch (err) {
+  console.error(`${configPath}: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+const store = new Store(join(dataDir, "bot.sqlite"));
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessageReactions,
+  ],
+  partials: [Partials.Message, Partials.Reaction, Partials.Channel],
+});
+
+const ctx: Ctx = {
+  client: client as Client<true>,
+  store,
+  config: () => config,
+  guild() {
+    const g = client.guilds.cache.get(config.guildId);
+    if (!g) throw new Error(`the bot isn't in server ${config.guildId}`);
+    return g;
+  },
+  log,
+  now: () => new Date(),
+};
+
+/** Registers this server's slash commands (a bulk overwrite: commands no feature offers go away). */
+async function registerCommands() {
+  const commands = FEATURES.flatMap((f) => f.commands?.(config) ?? []);
+  await ctx.guild().commands.set(commands);
+  log(`commands: ${commands.map((c) => `/${c.name}`).join(" ") || "(none)"}`);
+}
+
+async function syncAll() {
+  await registerCommands();
+  for (const f of FEATURES) await f.sync?.(ctx).catch((err) => log(`${f.name}: ${(err as Error).message}`));
+}
+
+for (const f of FEATURES) f.attach?.(ctx);
+
+client.on(Events.InteractionCreate, async (i) => {
+  if (i.guildId !== config.guildId) return;
+  try {
+    if (i.isChatInputCommand()) {
+      const run = FEATURES.find((f) => f.command?.[i.commandName])?.command?.[i.commandName];
+      if (run) await run(ctx, i);
+    } else if (i.isButton()) {
+      const [prefix, value = ""] = i.customId.split(/:(.*)/s);
+      const f = FEATURES.find((x) => x.button?.prefix === prefix);
+      if (f?.button) await f.button.run(ctx, i, value);
+    }
+  } catch (err) {
+    log(`interaction ${i.isChatInputCommand() ? `/${i.commandName}` : i.id}: ${(err as Error).message}`);
+    if (i.isRepliable() && !i.replied && !i.deferred) await i.reply({ content: "Something spilled behind the counter. Try again in a moment.", flags: MessageFlags.Ephemeral }).catch(() => {});
+  }
+});
+
+let ticking = false;
+async function tick() {
+  if (ticking) return;
+  ticking = true;
+  for (const f of FEATURES) await f.everyMinute?.(ctx).catch((err) => log(`${f.name}: ${(err as Error).message}`));
+  ticking = false;
+}
+
+// The settings file is checked every 5 seconds (polling also works through a container's mount).
+let configStamp = statSync(configPath).mtimeMs;
+setInterval(async () => {
+  let stamp: number;
+  try {
+    stamp = statSync(configPath).mtimeMs;
+  } catch {
+    return;
+  }
+  if (stamp === configStamp) return;
+  configStamp = stamp;
+  try {
+    const next = readConfig();
+    if (next.guildId !== config.guildId) throw new Error("guildId can't change while running; restart the bot");
+    config = next;
+    log("config: reloaded");
+    await syncAll();
+  } catch (err) {
+    log(`config: kept the old settings: ${(err as Error).message}`);
+  }
+}, 5000);
+
+client.once(Events.ClientReady, async (ready) => {
+  try {
+    const guild = ctx.guild();
+    await guild.members.fetch();
+    log(`ready as ${ready.user.tag} in ${guild.name} (${guild.memberCount} members)`);
+    await syncAll();
+  } catch (err) {
+    log(`startup: ${(err as Error).message}`);
+  }
+  setInterval(tick, 60_000);
+  // The deployer waits for this line before it calls a deploy good.
+  log(`running; press Ctrl+C to stop${process.env.DEPLOY_SHA ? ` (commit ${process.env.DEPLOY_SHA.slice(0, 7)})` : ""}`);
+});
+
+async function shutdown(signal: string) {
+  log(`${signal}: closing`);
+  await client.destroy();
+  store.close();
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
+
+await client.login(token);

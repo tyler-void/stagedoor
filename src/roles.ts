@@ -5,8 +5,8 @@
 import { DiscordApiError } from "./api.ts";
 import type { Command, Context } from "./commands.ts";
 import { UsageError } from "./errors.ts";
-import { changePermissions, permissionNames } from "./permissions.ts";
-import { findMember, getGuild, getMembers, getRoles, GUILD, type Member, type Opts, resolveGuild, type Role, str } from "./server.ts";
+import { changePermissions, parsePermissions, permissionNames } from "./permissions.ts";
+import { findChannel, findMember, getChannels, getGuild, getMembers, getRoles, GUILD, type Member, type Opts, resolveGuild, type Role, str } from "./server.ts";
 
 /** A role by ID, name or @name (case ignored). @everyone is the role whose ID is the server's. */
 export function findRole(roles: Role[], key: string): Role {
@@ -31,6 +31,9 @@ function parseYesNo(name: string, v: string): boolean {
   if (/^(no|false|off)$/i.test(v)) return false;
   throw new UsageError(`--${name} takes yes or no, not "${v}"`);
 }
+
+/** @name, without doubling the @ of @everyone. */
+const roleTag = (r: Role) => (r.name.startsWith("@") ? r.name : `@${r.name}`);
 
 const hex = (c: number) => (c ? `#${c.toString(16).padStart(6, "0")}` : "no color");
 
@@ -266,6 +269,39 @@ export const ROLE_COMMANDS: Command[] = [
     mutating: true,
     destructive: true,
     run: (ctx, args, o) => roleMembership(ctx, args, o, false),
+  },
+  {
+    path: ["server", "channel", "permissions"],
+    summary: "Allow or deny permissions for a role in one channel (e.g. make it read-only: --role @everyone --deny SendMessages)",
+    args: [{ name: "channel", description: "ID, name or #name" }],
+    options: {
+      guild: GUILD,
+      role: { type: "string", description: "The role (ID, name, or @everyone)" },
+      allow: { type: "string", description: "Permissions to allow here, e.g. ViewChannel,SendMessages" },
+      deny: { type: "string", description: "Permissions to deny here" },
+      reset: { type: "boolean", description: "Remove this role's rule from the channel instead (back to the category's or server's)" },
+    },
+    mutating: true,
+    async run(ctx, args, o) {
+      const key = args.join(" ");
+      if (!key || !str(o.role) || (o.reset !== true && str(o.allow) === undefined && str(o.deny) === undefined)) {
+        throw new UsageError("Usage: stagedoor server channel permissions <channel> --role <role> [--allow ...] [--deny ...] | --reset");
+      }
+      const guildId = await resolveGuild(ctx, o);
+      const [channels, roles] = await Promise.all([getChannels(ctx, guildId), getRoles(ctx, guildId)]);
+      const channel = findChannel(channels, key);
+      const role = findRole(roles, str(o.role) as string);
+      if (o.reset === true) {
+        await ctx.send("DELETE", `/channels/${channel.id}/permissions/${role.id}`);
+        return { text: `${ctx.dryRun ? "Would remove" : "Removed"} ${roleTag(role)}'s rule from ${channel.name}`, data: { channel: channel.id, role: role.id, reset: true } };
+      }
+      const allow = parsePermissions(str(o.allow) ?? "0");
+      const deny = parsePermissions(str(o.deny) ?? "0");
+      if ((allow & deny) !== 0n) throw new UsageError(`Both allowed and denied: ${permissionNames(allow & deny).join(", ")}`);
+      await ctx.send("PUT", `/channels/${channel.id}/permissions/${role.id}`, { type: 0, allow: allow.toString(), deny: deny.toString() });
+      const parts = [...permissionNames(allow).map((n) => `+${n}`), ...permissionNames(deny).map((n) => `-${n}`)];
+      return { text: `${ctx.dryRun ? "Would set" : "Set"} ${roleTag(role)} in ${channel.name}: ${parts.join(" ") || "(nothing either way)"}`, data: { channel: channel.id, role: role.id, allow: allow.toString(), deny: deny.toString() } };
+    },
   },
   {
     path: ["server", "activity"],

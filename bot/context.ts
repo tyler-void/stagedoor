@@ -1,0 +1,28 @@
+import type { ButtonInteraction, ChatInputCommandInteraction, Client, Guild, RESTPostAPIChatInputApplicationCommandsJSONBody } from "discord.js";
+import type { BotConfig } from "./config.ts";
+import type { Store } from "./store.ts";
+
+export interface Ctx {
+  client: Client<true>;
+  store: Store;
+  /** The current settings: always read through this, since they can change while running. */
+  config(): BotConfig;
+  guild(): Guild;
+  log(message: string): void;
+  now(): Date;
+}
+
+/** One thing the bot does. Every handler checks its own `enabled` setting each time it runs. */
+export interface Feature {
+  name: string;
+  /** Slash commands, built from the current settings (re-registered when they change). */
+  commands?(config: BotConfig): RESTPostAPIChatInputApplicationCommandsJSONBody[];
+  command?: Record<string, (ctx: Ctx, i: ChatInputCommandInteraction) => Promise<void>>;
+  /** Buttons whose custom ID starts with `prefix:`. */
+  button?: { prefix: string; run(ctx: Ctx, i: ButtonInteraction, value: string): Promise<void> };
+  /** Gateway listeners, attached once. */
+  attach?(ctx: Ctx): void;
+  /** After connecting, and again after the settings change. */
+  sync?(ctx: Ctx): Promise<void>;
+  everyMinute?(ctx: Ctx): Promise<void>;
+}
