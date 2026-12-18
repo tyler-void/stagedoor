@@ -180,8 +180,8 @@
       "enabled": true,
       "excludeChannels": [],
       "includeBots": [],
-      "keepDays": 365,
-      "backfillPerChannel": 1000
+      "keepDays": 0,
+      "backfillPerChannel": 0
     }
   }
 }

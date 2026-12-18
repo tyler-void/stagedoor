@@ -46,7 +46,7 @@ export interface BotConfig {
     persona: string;
     language: string;
     ask: { enabled: boolean; perUserPerHour: number; snippets: number };
-    /** Messages kept, on this server only, so /ask can find them. Off-limits channels are never kept. */
+    /** Messages kept, on this server only, so /ask can find them. Off-limits channels are never kept. keepDays and backfillPerChannel: 0 = no limit (the whole history). */
     index: { enabled: boolean; excludeChannels: string[]; includeBots: string[]; keepDays: number; backfillPerChannel: number };
   };
 }
@@ -86,7 +86,7 @@ const DEFAULTS: BotConfig = {
     persona: "You are the barista of a cosy online café, a Discord server for a group of friends. You're warm, a little cheeky, and brief.",
     language: "English",
     ask: { enabled: true, perUserPerHour: 10, snippets: 20 },
-    index: { enabled: true, excludeChannels: [], includeBots: [], keepDays: 365, backfillPerChannel: 1000 },
+    index: { enabled: true, excludeChannels: [], includeBots: [], keepDays: 0, backfillPerChannel: 0 },
   },
 };
 
@@ -175,6 +175,7 @@ export function parseConfig(input: unknown): BotConfig {
     if (!["low", "medium", "high"].includes(c.ai.effort)) problems.push("ai.effort must be low, medium or high");
     c.ai.index.excludeChannels.forEach((x, i) => id(`ai.index.excludeChannels[${i}]`, x));
     c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
+    if (!(c.ai.index.keepDays >= 0) || !(c.ai.index.backfillPerChannel >= 0)) problems.push("ai.index.keepDays and backfillPerChannel must be 0 (no limit) or more");
   }
   if (problems.length) throw new Error(problems.join("; "));
   return c;

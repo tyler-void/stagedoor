@@ -4,9 +4,10 @@
 // snippets are sent to the model. /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
-import { ChannelType, EmbedBuilder, Events, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
-import { AiUnavailable, aiReady, writeText } from "../ai.ts";
+import { type AnyThreadChannel, ChannelType, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
+import { AiUnavailable, aiReady, writeChat } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
+import type { IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 
 const asked = new Map<string, number[]>();
@@ -21,53 +22,108 @@ function textOf(m: Message): string {
   return parts.filter(Boolean).join("\n").trim().slice(0, 2000);
 }
 
-function keepable(ctx: Ctx, m: Message): boolean {
+/**
+ * Whether a channel's messages may be kept: not excluded itself, nor its parent (a thread's channel
+ * or forum, a channel's category) nor that parent's category, and not age-restricted.
+ */
+function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel): boolean {
+  const ex = ctx.config().ai.index.excludeChannels;
+  const parent = channel.parent;
+  const ids = [channel.id, channel.parentId, parent && "parentId" in parent ? parent.parentId : null];
+  if (ids.some((id) => id && ex.includes(id))) return false;
+  const nsfw = (x: unknown) => typeof x === "object" && x !== null && "nsfw" in x && (x as { nsfw: boolean }).nsfw;
+  return !nsfw(channel) && !nsfw(parent);
+}
+
+function entryOf(ctx: Ctx, m: Message): IndexEntry | null {
   const c = ctx.config();
-  if (!c.ai.enabled || !c.ai.index.enabled || m.guildId !== c.guildId || m.system) return false;
-  if (m.author.bot && !c.ai.index.includeBots.includes(m.author.id)) return false;
-  if (c.ai.index.excludeChannels.includes(m.channelId)) return false;
-  const channel = m.channel;
-  const parentId = "parentId" in channel ? channel.parentId : null;
-  if (parentId && c.ai.index.excludeChannels.includes(parentId)) return false;
-  if ("nsfw" in channel && channel.nsfw) return false;
-  return !ctx.store.isOptedOut(m.author.id);
+  if (m.guildId !== c.guildId || m.system) return null;
+  if (m.author.bot && !c.ai.index.includeBots.includes(m.author.id)) return null;
+  if (ctx.store.isOptedOut(m.author.id)) return null;
+  const content = textOf(m);
+  if (content.length < 3) return null;
+  return { messageId: m.id, channelId: m.channelId, authorId: m.author.id, author: m.member?.displayName ?? m.author.globalName ?? m.author.username, at: m.createdTimestamp, content };
 }
 
 function keep(ctx: Ctx, m: Message) {
-  if (!keepable(ctx, m)) return;
-  const content = textOf(m);
-  if (content.length < 3) return;
-  ctx.store.indexMessage({ messageId: m.id, channelId: m.channelId, authorId: m.author.id, author: m.member?.displayName ?? m.author.username, at: m.createdTimestamp, content });
+  const c = ctx.config();
+  if (!c.ai.enabled || !c.ai.index.enabled || !("guild" in m.channel) || !channelAllowed(ctx, m.channel)) return;
+  const entry = entryOf(ctx, m);
+  if (entry) ctx.store.indexMessage(entry);
 }
 
-/** Once: the last messages of every channel the bot can read, so /ask knows some history from day one. */
+/** Every place in the server that holds messages: channels (voice included), active and archived threads, forum posts. */
+async function historyChannels(ctx: Ctx): Promise<(GuildTextBasedChannel | AnyThreadChannel)[]> {
+  const guild = ctx.guild();
+  const out = new Map<string, GuildTextBasedChannel | AnyThreadChannel>();
+  const withMessages = [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildStageVoice];
+  for (const ch of guild.channels.cache.values()) if (withMessages.includes(ch.type) && ch.isTextBased()) out.set(ch.id, ch as GuildTextBasedChannel);
+  for (const t of (await guild.channels.fetchActiveThreads()).threads.values()) out.set(t.id, t);
+  const threadParents = [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildMedia];
+  for (const parent of guild.channels.cache.values()) {
+    if (!threadParents.includes(parent.type) || !("threads" in parent)) continue;
+    for (const type of ["public", "private"] as const) {
+      if (type === "private" && parent.type !== ChannelType.GuildText) continue; // only text channels have private threads
+      let before: AnyThreadChannel | undefined;
+      try {
+        for (;;) {
+          const page = await parent.threads.fetchArchived({ type, before, limit: 100 });
+          for (const t of page.threads.values()) out.set(t.id, t);
+          if (!page.hasMore || page.threads.size === 0) break;
+          before = page.threads.last();
+        }
+      } catch (err) {
+        ctx.log(`index: archived ${type} threads of #${parent.name}: ${(err as Error).message}`);
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * The whole server's history, from each channel's newest message back to its first. Resumable: how
+ * far each channel got is kept in the store, so a restart carries on. Runs once (until it finishes),
+ * in the background; new messages are kept as they arrive meanwhile.
+ */
 async function backfill(ctx: Ctx) {
   const c = ctx.config();
-  if (!c.ai.enabled || !c.ai.index.enabled || backfilling || ctx.store.get("index.backfilled")) return;
+  if (!c.ai.enabled || !c.ai.index.enabled || backfilling || ctx.store.get("index.history")) return;
   backfilling = true;
+  const started = Date.now();
+  const since = c.ai.index.keepDays > 0 ? ctx.now().getTime() - c.ai.index.keepDays * 86_400_000 : 0;
+  const cap = c.ai.index.backfillPerChannel > 0 ? c.ai.index.backfillPerChannel : Number.POSITIVE_INFINITY;
   let total = 0;
-  const since = ctx.now().getTime() - c.ai.index.keepDays * 86_400_000;
-  for (const channel of ctx.guild().channels.cache.values()) {
-    if (channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement) continue;
-    if (c.ai.index.excludeChannels.includes(channel.id) || (channel.parentId && c.ai.index.excludeChannels.includes(channel.parentId)) || channel.nsfw) continue;
-    let before: string | undefined;
-    let count = 0;
-    try {
-      while (count < c.ai.index.backfillPerChannel) {
-        const page = await channel.messages.fetch({ limit: 100, before });
-        if (page.size === 0) break;
-        for (const m of page.values()) if (m.createdTimestamp >= since) keep(ctx, m);
-        count += page.size;
-        before = page.last()?.id;
-        if ((page.last()?.createdTimestamp ?? 0) < since) break;
+  try {
+    const channels = (await historyChannels(ctx)).filter((ch) => channelAllowed(ctx, ch));
+    ctx.log(`index: reading the history of ${channels.length} channels and threads`);
+    for (const channel of channels) {
+      const key = `history:${channel.id}`;
+      const saved = ctx.store.get(key);
+      if (saved === "done") continue;
+      let before = saved ?? undefined;
+      let count = 0;
+      try {
+        while (count < cap) {
+          const page = await channel.messages.fetch({ limit: 100, before, cache: false });
+          if (page.size === 0) break;
+          ctx.store.indexMany([...page.values()].filter((m) => m.createdTimestamp >= since).map((m) => entryOf(ctx, m)).filter((e): e is IndexEntry => e !== null));
+          count += page.size;
+          before = page.last()?.id;
+          if (before) ctx.store.set(key, before);
+          if ((page.last()?.createdTimestamp ?? 0) < since) break;
+        }
+        ctx.store.set(key, "done");
+        if (count) ctx.log(`index: ${channel.name}: ${count} messages`);
+      } catch (err) {
+        ctx.log(`index: stopped at ${channel.name} (will resume): ${(err as Error).message}`);
       }
-    } catch (err) {
-      ctx.log(`index: skipped #${channel.name}: ${(err as Error).message}`);
+      total += count;
     }
-    total += count;
+    ctx.store.set("index.history", new Date().toISOString());
+    ctx.log(`index: history read, ${total} messages in ${Math.round((Date.now() - started) / 1000)} s; ${ctx.store.indexedCount()} kept`);
+  } finally {
+    backfilling = false;
   }
-  ctx.store.set("index.backfilled", new Date().toISOString());
-  ctx.log(`index: backfilled ${total} messages; ${ctx.store.indexedCount()} kept`);
 }
 
 /** What the barista knows about itself: name, model, and what it can do here. */
@@ -114,10 +170,16 @@ function profileOf(ctx: Ctx, userId: string, isAsker: boolean): string {
     .slice(0, 3)
     .map((p) => `${guild.members.cache.get(p.userId)?.displayName ?? "someone"} (${duration(p.seconds)})`);
   const streak = ctx.store.checkin(userId).streak;
+  const history = ctx.store.authorStats(userId);
+  const day = (ms: number | null) => (ms ? dayKey(new Date(ms), c.timeZone) : "?");
+  const favourite = history.channels.map((ch) => `#${guild.channels.cache.get(ch.channelId)?.name ?? "an old channel"} (${ch.count})`);
   return [
     `- <@${userId}> "${m.displayName}"${isAsker ? " (the person asking)" : ""}: also known as ${names.join(", ")}.`,
     `  Roles: ${roles.join(", ") || "none"}. In the server since ${m.joinedAt ? dayKey(m.joinedAt, c.timeZone) : "?"}.${rank ? ` Café rank: ${rank.name}.` : ""}`,
-    `  This week: ${duration(week.voiceSeconds)} in voice, ${week.messages} messages. Since counting began: ${duration(all.voiceSeconds)} in voice, ${all.messages} messages${all.lastDay ? `, last active ${all.lastDay}` : ""}. Messages on record for search: ${ctx.store.messageCountBy(userId)}.`,
+    history.count
+      ? `  Over the server's whole history: ${history.count} messages, first ${day(history.first)}, latest ${day(history.last)}; writes most in ${favourite.join(", ")}.`
+      : "  No messages on record.",
+    `  This week: ${duration(week.voiceSeconds)} in voice, ${week.messages} messages. Voice since counting began: ${duration(all.voiceSeconds)}.`,
     `  Badges: ${badges.join(", ") || "none yet"}.${streak > 1 ? ` Check-in streak: ${streak}.` : ""}${company.length ? ` Most voice time with: ${company.join(", ")}.` : ""}`,
   ].join("\n");
 }
@@ -188,26 +250,49 @@ export const barista: Feature = {
         ...(query ? ctx.store.searchMessages(query, c.ai.ask.snippets) : []),
         ...about.flatMap((id) => [...(query ? ctx.store.messagesBy(id, query, 5) : []), ...ctx.store.messagesBy(id, null, 8)]),
       ].filter((h) => !seen.has(h.messageId) && seen.add(h.messageId)).slice(0, c.ai.ask.snippets + 12);
-      const snippets = hits.map((h, n) => `[${n + 1}] (#${names.channel(h.channelId)}, ${h.author}, ${dayKey(new Date(h.at), c.timeZone)}) ${untag(h.content, names).replace(/\s+/g, " ").slice(0, 300)}`);
-      const profiles = [...about, ...(asker && !about.includes(asker.id) ? [asker.id] : [])].map((id) => profileOf(ctx, id, id === i.user.id));
+      // Authors under their current name (the name kept in the index is the one they had then).
+      const authorOf = (h: { authorId: string; author: string; channelId: string }) => (h.channelId === "valorant" ? h.author : (guild.members.cache.get(h.authorId)?.displayName ?? `${h.author} (left the server)`));
+      const snippets = hits.map((h, n) => `[${n + 1}] (#${names.channel(h.channelId)}, ${authorOf(h)}, ${dayKey(new Date(h.at), c.timeZone)}) ${untag(h.content, names).replace(/\s+/g, " ").slice(0, 300)}`);
+      // The conversation so far: this channel's last few questions and answers, from the last 2 hours.
+      const earlier = ctx.store.recentAsks(i.channelId, ctx.now().getTime() - 2 * 3_600_000, 6);
+      const turns = earlier.flatMap((a) => [
+        { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
+        { role: "assistant" as const, text: a.answer },
+      ]);
+      // People from those answers too, so "and what about him?" has someone to be about.
+      const fromTurns = [...new Set(earlier.flatMap((a) => [...a.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)))].reverse();
+      const subjects = [...new Set([...about, ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
+      const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map((id) => profileOf(ctx, id, id === i.user.id));
+
+      // What's being said in the channel right now.
+      const live = i.channel && "messages" in i.channel ? await i.channel.messages.fetch({ limit: 15 }).catch(() => null) : null;
+      const recent = live
+        ? [...live.values()]
+            .reverse()
+            .filter((m) => !m.interactionMetadata && (m.content || m.embeds.length))
+            .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
+        : [];
       try {
-        const answer = await writeText(
+        const answer = await writeChat(
           ctx,
           "ask",
           [
             selfKnowledge(ctx),
             "",
-            "A member is asking you something. You get: profiles of the people the question is about (from the bot's own records: reliable), and snippets from the server's chat history and Valorant match log, found by a keyword search (they may or may not be relevant).",
+            "Members ask you things with /ask. Each question comes with: profiles of the people it's about (from the bot's own records: reliable), the channel's latest messages, and snippets from the server's chat history and Valorant match log, found by a keyword search (they may or may not be relevant). Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" refer to them.",
             "To say who someone is, use their profile: their names, roles, how long they've been here, how active they are, who they hang out with, and what their messages show about them. Be playful, never mean, and don't speculate about private matters.",
             "When snippets help, cite them like [2]. Never invent who said or did what. When nothing answers it, say so; if it's a general question, answer it briefly anyway.",
             "Refer to members by their tag, like <@123>, as given in the profiles. Under 120 words. Plain Discord markdown, no headings.",
           ].join("\n"),
+          turns,
           [
-            `Question from ${asker?.displayName ?? i.user.username} (<@${i.user.id}>): ${plainQuestion}`,
+            `${asker?.displayName ?? i.user.username} (<@${i.user.id}>) asks: ${plainQuestion}`,
             `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
+            `Latest messages in #${names.channel(i.channelId)}:\n${recent.join("\n") || "(none)"}`,
             `Snippets:\n${snippets.join("\n") || "(none found)"}`,
           ].join("\n\n"),
         );
+        ctx.store.addAsk({ at: ctx.now().getTime(), channelId: i.channelId, userId: i.user.id, question: plainQuestion, answer });
         const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => hits[n - 1]).slice(0, 8);
         const sources = cited.map((n) => {
           const h = hits[n - 1]!;
@@ -255,7 +340,7 @@ export const barista: Feature = {
   async everyMinute(ctx) {
     const c = ctx.config();
     // Once a day, drop what's older than keepDays.
-    if (c.ai.index.enabled && ctx.now().getHours() === 4 && ctx.now().getMinutes() === 0) {
+    if (c.ai.index.enabled && c.ai.index.keepDays > 0 && ctx.now().getHours() === 4 && ctx.now().getMinutes() === 0) {
       ctx.store.forgetMessagesBefore(ctx.now().getTime() - c.ai.index.keepDays * 86_400_000);
     }
   },

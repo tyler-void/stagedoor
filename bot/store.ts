@@ -3,6 +3,16 @@
 
 import { Database } from "bun:sqlite";
 
+export interface IndexEntry {
+  messageId: string;
+  channelId: string;
+  authorId: string;
+  author: string;
+  /** Sent at, in ms. */
+  at: number;
+  content: string;
+}
+
 export interface ValorantMatch {
   matchId: string;
   puuid: string;
@@ -58,6 +68,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS ai_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS topics (at INTEGER NOT NULL, text TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS optout (user_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS asks (at INTEGER NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS asks_channel ON asks (channel_id, at);
       CREATE TABLE IF NOT EXISTS valorant_matches (
         match_id TEXT NOT NULL, puuid TEXT NOT NULL, at INTEGER NOT NULL, queue TEXT NOT NULL, map TEXT NOT NULL, riot_name TEXT,
         agent TEXT NOT NULL, result TEXT NOT NULL, kills INTEGER, deaths INTEGER, assists INTEGER, acs INTEGER, rounds INTEGER NOT NULL,
@@ -71,6 +83,10 @@ export class Store {
     // Columns added after the first release.
     const columns = this.db.query<{ name: string }, []>("PRAGMA table_info(activity)").all().map((c) => c.name);
     if (!columns.includes("night_seconds")) this.db.exec("ALTER TABLE activity ADD COLUMN night_seconds INTEGER NOT NULL DEFAULT 0");
+    // The message-to-row lookup, added after the index; filled from the index once.
+    this.db.exec("CREATE TABLE IF NOT EXISTS msg_rows (message_id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL)");
+    const rows = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM msg_rows").get()?.n ?? 0;
+    if (rows === 0) this.db.exec("INSERT OR REPLACE INTO msg_rows (message_id, fts_rowid) SELECT message_id, rowid FROM msg_fts");
   }
 
   // ---- voice: night time, who sat with whom, unbroken sessions
@@ -171,22 +187,49 @@ export class Store {
     if (out) {
       this.db.query("INSERT OR IGNORE INTO optout (user_id) VALUES (?1)").run(userId);
       this.db.query("DELETE FROM msg_fts WHERE author_id = ?1").run(userId);
+      this.db.exec("DELETE FROM msg_rows WHERE fts_rowid NOT IN (SELECT rowid FROM msg_fts)");
     } else {
       this.db.query("DELETE FROM optout WHERE user_id = ?1").run(userId);
     }
   }
 
-  indexMessage(m: { messageId: string; channelId: string; authorId: string; author: string; at: number; content: string }) {
-    this.db.query("DELETE FROM msg_fts WHERE message_id = ?1").run(m.messageId);
-    this.db.query("INSERT INTO msg_fts (content, author, author_id, channel_id, message_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").run(m.content, m.author, m.authorId, m.channelId, m.messageId, m.at);
+  /** Adds a message to the index, or replaces it (an edit). msg_rows finds the old row without a scan. */
+  indexMessage(m: IndexEntry) {
+    const old = this.db.query<{ r: number }, [string]>("SELECT fts_rowid AS r FROM msg_rows WHERE message_id = ?1").get(m.messageId);
+    if (old) this.db.query("DELETE FROM msg_fts WHERE rowid = ?1").run(old.r);
+    const row = this.db.query("INSERT INTO msg_fts (content, author, author_id, channel_id, message_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").run(m.content, m.author, m.authorId, m.channelId, m.messageId, m.at);
+    this.db.query("INSERT OR REPLACE INTO msg_rows (message_id, fts_rowid) VALUES (?1, ?2)").run(m.messageId, Number(row.lastInsertRowid));
+  }
+
+  /** Many messages in one transaction (a page of history). */
+  indexMany(entries: IndexEntry[]) {
+    this.db.transaction((list: IndexEntry[]) => {
+      for (const e of list) this.indexMessage(e);
+    })(entries);
   }
 
   unindexMessage(messageId: string) {
-    this.db.query("DELETE FROM msg_fts WHERE message_id = ?1").run(messageId);
+    const old = this.db.query<{ r: number }, [string]>("SELECT fts_rowid AS r FROM msg_rows WHERE message_id = ?1").get(messageId);
+    if (!old) return;
+    this.db.query("DELETE FROM msg_fts WHERE rowid = ?1").run(old.r);
+    this.db.query("DELETE FROM msg_rows WHERE message_id = ?1").run(messageId);
+  }
+
+  /** A member's history on record: first and last message, count, the channels they write in most. */
+  authorStats(authorId: string, topChannels = 3): { first: number | null; last: number | null; count: number; channels: { channelId: string; count: number }[] } {
+    const r = this.db
+      .query<{ first: number | null; last: number | null; n: number }, [string]>("SELECT MIN(CAST(at AS INTEGER)) AS first, MAX(CAST(at AS INTEGER)) AS last, COUNT(*) AS n FROM msg_fts WHERE author_id = ?1")
+      .get(authorId);
+    const channels = this.db
+      .query<{ channel_id: string; n: number }, [string, number]>("SELECT channel_id, COUNT(*) AS n FROM msg_fts WHERE author_id = ?1 GROUP BY channel_id ORDER BY n DESC LIMIT ?2")
+      .all(authorId, topChannels)
+      .map((c) => ({ channelId: c.channel_id, count: c.n }));
+    return { first: r?.first ?? null, last: r?.last ?? null, count: r?.n ?? 0, channels };
   }
 
   forgetMessagesBefore(atMs: number) {
-    this.db.query("DELETE FROM msg_fts WHERE at < ?1").run(atMs);
+    this.db.query("DELETE FROM msg_fts WHERE CAST(at AS INTEGER) < ?1").run(atMs);
+    this.db.exec("DELETE FROM msg_rows WHERE fts_rowid NOT IN (SELECT rowid FROM msg_fts)");
   }
 
   indexedCount(): number {
@@ -252,6 +295,20 @@ export class Store {
       .query<{ calls: number | null; input: number | null; output: number | null; cost: number | null }, [string]>("SELECT SUM(calls) AS calls, SUM(input) AS input, SUM(output) AS output, SUM(cost) AS cost FROM ai_usage WHERE day >= ?1")
       .get(sinceDay);
     return { calls: r?.calls ?? 0, input: r?.input ?? 0, output: r?.output ?? 0, cost: r?.cost ?? 0 };
+  }
+
+  /** A question asked with /ask and the answer given: for follow-ups, and later an eval set. */
+  addAsk(a: { at: number; channelId: string; userId: string; question: string; answer: string }) {
+    this.db.query("INSERT INTO asks (at, channel_id, user_id, question, answer) VALUES (?1, ?2, ?3, ?4, ?5)").run(a.at, a.channelId, a.userId, a.question, a.answer);
+  }
+
+  /** The latest questions and answers in a channel since `sinceMs`, oldest first. */
+  recentAsks(channelId: string, sinceMs: number, limit: number): { at: number; userId: string; question: string; answer: string }[] {
+    return this.db
+      .query<{ at: number; user_id: string; question: string; answer: string }, [string, number, number]>("SELECT at, user_id, question, answer FROM asks WHERE channel_id = ?1 AND at >= ?2 ORDER BY at DESC LIMIT ?3")
+      .all(channelId, sinceMs, limit)
+      .reverse()
+      .map((r) => ({ at: r.at, userId: r.user_id, question: r.question, answer: r.answer }));
   }
 
   addTopic(text: string, at: number) {

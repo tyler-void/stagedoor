@@ -233,3 +233,32 @@ test("store: one member's messages, latest first or best match, and their count"
   expect(s.messageCountBy("kheng")).toBe(3);
   s.close();
 });
+
+test("store: batched history, edits replace without a scan, deletes, a member's whole record", () => {
+  const s = new Store(":memory:");
+  const e = (id: string, authorId: string, channelId: string, at: number, content: string) => ({ messageId: id, channelId, authorId, author: authorId, at, content });
+  s.indexMany([e("1", "kheng", "general", 1000, "chào cả nhà"), e("2", "kheng", "general", 3000, "rank không"), e("3", "kheng", "memes", 2000, "haha"), e("4", "sam", "general", 4000, "ok")]);
+  s.indexMessage(e("2", "kheng", "general", 3000, "unrated không")); // an edit
+  expect(s.indexedCount()).toBe(4);
+  expect(s.searchMessages('"unrated"', 5).map((m) => m.messageId)).toEqual(["2"]);
+  expect(s.searchMessages('"rank"', 5)).toEqual([]);
+  expect(s.authorStats("kheng")).toEqual({ first: 1000, last: 3000, count: 3, channels: [{ channelId: "general", count: 2 }, { channelId: "memes", count: 1 }] });
+  s.unindexMessage("3");
+  s.unindexMessage("nope");
+  expect(s.authorStats("kheng").count).toBe(2);
+  s.setOptOut("kheng", true);
+  s.indexMessage(e("5", "sam", "general", 5000, "still works after an opt-out")); // the lookup table stays consistent
+  expect(s.indexedCount()).toBe(2);
+  s.forgetMessagesBefore(4500);
+  expect(s.searchMessages('"works"', 5).map((m) => m.messageId)).toEqual(["5"]);
+  expect(s.indexedCount()).toBe(1);
+  s.close();
+});
+
+test("store: /ask questions and answers, the latest few of a channel, oldest first", () => {
+  const s = new Store(":memory:");
+  for (let n = 1; n <= 8; n++) s.addAsk({ at: n * 1000, channelId: n === 8 ? "other" : "bot", userId: "u", question: `q${n}`, answer: `a${n}` });
+  expect(s.recentAsks("bot", 2500, 3).map((a) => a.question)).toEqual(["q5", "q6", "q7"]);
+  expect(s.recentAsks("bot", 6500, 10).map((a) => a.question)).toEqual(["q7"]);
+  s.close();
+});

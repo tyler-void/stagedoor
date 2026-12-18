@@ -61,9 +61,34 @@ function request(ctx: Ctx, system: string, user: string) {
 
 function check(ctx: Ctx, response: Anthropic.Message, what: string) {
   const cost = record(ctx, response.usage);
-  ctx.log(`ai: ${what} · ${response.usage.input_tokens}+${response.usage.cache_read_input_tokens ?? 0} in / ${response.usage.output_tokens} out · $${cost.toFixed(5)}`);
+  ctx.log(`ai: ${what} · in ${response.usage.input_tokens} + cache read ${response.usage.cache_read_input_tokens ?? 0} + cache write ${response.usage.cache_creation_input_tokens ?? 0} / out ${response.usage.output_tokens} · $${cost.toFixed(5)}`);
   if (response.stop_reason === "refusal") throw new AiUnavailable("the model declined");
   if (response.stop_reason === "max_tokens") throw new AiUnavailable("the answer ran too long");
+}
+
+/**
+ * A conversation: earlier turns, then the new message. The stable start (the system prompt, then the
+ * earlier turns) is marked for prompt caching, so a follow-up a few minutes later reads it from
+ * cache at a tenth of the price; only the new message (with its fresh snippets) is paid in full.
+ */
+export async function writeChat(ctx: Ctx, what: string, system: string, turns: { role: "user" | "assistant"; text: string }[], message: string): Promise<string> {
+  const { api, params } = request(ctx, system, message);
+  const cached = { type: "ephemeral" as const };
+  const history: Anthropic.MessageParam[] = turns.map((t, n) => ({
+    role: t.role,
+    content: [{ type: "text" as const, text: t.text, ...(n === turns.length - 1 ? { cache_control: cached } : {}) }],
+  }));
+  const response = await api.messages.create({
+    ...params,
+    system: [{ type: "text", text: params.system, cache_control: cached }],
+    messages: [...history, { role: "user", content: message }],
+  });
+  check(ctx, response, what);
+  return response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
 }
 
 /** One short text answer. */
