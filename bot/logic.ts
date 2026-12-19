@@ -93,6 +93,34 @@ export function pick<T>(items: T[], random: () => number = Math.random): T | und
   return items.length ? items[Math.floor(random() * items.length)] : undefined;
 }
 
+/**
+ * The nickname ladder's numbers: members with activity get 1, 2, 3… in the order given (most beans
+ * first); everyone else follows, shuffled. Only IDs in `everyone` get a number.
+ */
+export function ladder(active: string[], everyone: string[], random: () => number = Math.random): Map<string, number> {
+  const present = new Set(everyone);
+  const ranked = [...new Set(active)].filter((id) => present.has(id));
+  const placed = new Set(ranked);
+  const rest = everyone.filter((id) => !placed.has(id));
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j] as string, rest[i] as string];
+  }
+  return new Map([...ranked, ...rest].map((id, n) => [id, n + 1]));
+}
+
+/** A ladder nickname: the format with `{n}` filled in, cut to Discord's 32 characters. */
+export function ladderNick(format: string, n: number): string {
+  return fill(format, { n: String(n) }).slice(0, 32);
+}
+
+/** Whether a nickname is one the ladder gave (so restoring never overwrites a name a member chose since). */
+export function isLadderNick(format: string, nick: string | null): boolean {
+  if (!nick) return false;
+  const pattern = format.split("{n}").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\d+");
+  return new RegExp(`^${pattern}$`).test(nick);
+}
+
 /** "3h 25m", "12m", "0m". */
 export function duration(seconds: number): string {
   const h = Math.floor(seconds / 3600);

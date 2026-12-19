@@ -160,6 +160,14 @@
       "Cuối tuần lý tưởng của bạn trông như thế nào?"
     ]
   },
+  "nicknames": {
+    "$comment": "Once a day at `hour`, every member's nickname becomes `format` with {n} = their place on the leaderboard (beans over windowDays); members without activity follow in random order. The server owner, bots and `exclude` are skipped. Turning it off gives everyone their own nickname back.",
+    "enabled": false,
+    "format": "đẹp trai {n}",
+    "windowDays": 30,
+    "hour": 0,
+    "exclude": []
+  },
   "valorant": {
     "enabled": true,
     "matchesFile": "/app/feeds/matches.jsonl"
