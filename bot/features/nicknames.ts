@@ -172,7 +172,14 @@ export function ladderLine(ctx: Ctx, userId: string): string | null {
   const guild = ctx.guild();
   if (userId === guild.ownerId || n.exclude.includes(userId)) return "The owner's table: not on the ladder.";
   if (optedOut(ctx).has(userId)) return `Not on the ladder. \`/${c.commandPrefix}${n.command} on\` (or a "${ladderNick(n.format, 1).replace(/\d+$/, "…")}" nickname) to join.`;
-  const numbers = numbersNow(ctx);
+  const stored = numbersNow(ctx);
+  // Before the first run that stores numbers, read them off the nicknames the ladder gave.
+  const numberOf = (id: string): number | undefined => {
+    if (stored[id] !== undefined) return stored[id];
+    const nick = guild.members.cache.get(id)?.nickname ?? null;
+    return isLadderNick(n.format, nick) ? Number(nick?.match(/\d+/g)?.at(-1)) : undefined;
+  };
+  const numbers = new Proxy(stored, { get: (_, id: string) => numberOf(id) });
   const mine = numbers[userId];
   if (mine === undefined) return "Not on the ladder yet: you get a number at the next daily update.";
   const name = ladderNick(n.format, mine);
