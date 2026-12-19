@@ -3,7 +3,7 @@
 // agent (or a person) can turn a feature on or move it to another channel without a redeploy.
 // config/bot.example.json shows every field.
 
-import type { Rank } from "./logic.ts";
+import type { Pin, Rank } from "./logic.ts";
 
 export interface BotConfig {
   guildId: string;
@@ -44,9 +44,10 @@ export interface BotConfig {
   /**
    * The nickname ladder: once a day (at `hour`), every member's nickname becomes `format` with their
    * place on the leaderboard over `windowDays` as {n}. Never the server owner, bots or `exclude`;
-   * their own nicknames come back when it's switched off.
+   * their own nicknames come back when it's switched off. `pinned` fixes a member's number (user ID
+   * to a number, or "last") whatever their activity.
    */
-  nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[] };
+  nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin> };
   /** daily-drip's match log, copied next to this bot by the server: Valorant in Wrapped and /ask. */
   valorant: { enabled: boolean; matchesFile: string };
   /** A small Claude model for the barista: /ask over the server's own messages, Wrapped lines, evening topics. */
@@ -89,7 +90,7 @@ const DEFAULTS: BotConfig = {
   order: { enabled: false, menu: {} },
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
-  nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [] },
+  nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {} },
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
   evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
@@ -192,6 +193,11 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!(c.nicknames.windowDays >= 1)) problems.push("nicknames.windowDays must be 1 or more");
     if (!(c.nicknames.hour >= 0 && c.nicknames.hour <= 23)) problems.push("nicknames.hour must be 0-23");
     c.nicknames.exclude.forEach((x, i) => id(`nicknames.exclude[${i}]`, x));
+    if (!isPlain(c.nicknames.pinned)) problems.push("nicknames.pinned must be an object of user ID to a number or \"last\"");
+    else for (const [user, pin] of Object.entries(c.nicknames.pinned)) {
+      id(`nicknames.pinned key`, user);
+      if (pin !== "last" && !(Number.isInteger(pin) && pin >= 0)) problems.push(`nicknames.pinned["${user}"] must be a whole number (0 or more) or "last"`);
+    }
   }
   if (c.ai.enabled) {
     if (!(c.ai.dailyBudgetUsd > 0)) problems.push("ai.dailyBudgetUsd must be more than 0");

@@ -1,14 +1,20 @@
 // The nickname ladder: once a day every member's nickname becomes the format ("đẹp trai {n}") with
 // their place on the leaderboard: 1 for the most beans in the last `windowDays`, then the next, and
 // everyone without activity after them in random order. The server owner (whom no bot can rename),
-// bots and `exclude` are left alone. Each member's own nickname is saved before the first change and
+// bots and `exclude` are left alone; `pinned` members keep a fixed number (or the last one). Each member's own nickname is saved before the first change and
 // put back when the feature is switched off or they're excluded, unless they've chosen a new one.
 
 import type { GuildMember } from "discord.js";
+import type { BotConfig } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, daysBefore, hourIn, isLadderNick, ladder, ladderNick } from "../logic.ts";
 
 const ORIGINALS = "nicknames.originals";
+
+/** The settings a run depends on: when they change, the ladder is redone the same day. */
+const fingerprint = (n: BotConfig["nicknames"]) =>
+  JSON.stringify([n.format, n.windowDays, [...n.exclude].sort(), Object.entries(n.pinned).sort()]);
+
 let busy = false;
 
 /** Each changed member's nickname from before the ladder (null: they had none). */
@@ -50,6 +56,7 @@ async function renumber(ctx: Ctx) {
   const n = c.nicknames;
   const guild = ctx.guild();
   ctx.store.set("nicknames.day", dayKey(ctx.now(), c.timeZone)); // once a day, even if a change fails
+  ctx.store.set("nicknames.settings", fingerprint(n));
   const members = await guild.members.fetch();
   const skip = new Set(n.exclude);
   const people = members.filter((m) => !m.user.bot && m.id !== guild.ownerId && !skip.has(m.id));
@@ -57,7 +64,7 @@ async function renumber(ctx: Ctx) {
     .leaderboard(daysBefore(ctx.now(), c.timeZone, n.windowDays - 1))
     .filter((r) => r.beans > 0)
     .map((r) => r.userId);
-  const numbers = ladder(active, [...people.keys()]);
+  const numbers = ladder(active, [...people.keys()], Math.random, n.pinned);
   await restore(ctx, new Map(members), new Set(numbers.keys()));
 
   const saved = originals(ctx);
@@ -112,7 +119,8 @@ export const nicknames: Feature = {
     const c = ctx.config();
     if (!c.nicknames.enabled) return;
     if (hourIn(ctx.now(), c.timeZone) < c.nicknames.hour) return;
-    if (ctx.store.get("nicknames.day") === dayKey(ctx.now(), c.timeZone)) return;
+    const done = ctx.store.get("nicknames.day") === dayKey(ctx.now(), c.timeZone);
+    if (done && ctx.store.get("nicknames.settings") === fingerprint(c.nicknames)) return;
     await once(ctx, () => renumber(ctx));
   },
 };

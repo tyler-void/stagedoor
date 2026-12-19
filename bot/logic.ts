@@ -93,20 +93,38 @@ export function pick<T>(items: T[], random: () => number = Math.random): T | und
   return items.length ? items[Math.floor(random() * items.length)] : undefined;
 }
 
+export type Pin = number | "last";
+
 /**
  * The nickname ladder's numbers: members with activity get 1, 2, 3… in the order given (most beans
- * first); everyone else follows, shuffled. Only IDs in `everyone` get a number.
+ * first); everyone else follows, shuffled. Only IDs in `everyone` get a number. A pinned member keeps
+ * their number ("last": the ladder's biggest) whatever their activity, and the others are numbered
+ * around them.
  */
-export function ladder(active: string[], everyone: string[], random: () => number = Math.random): Map<string, number> {
+export function ladder(active: string[], everyone: string[], random: () => number = Math.random, pinned: Record<string, Pin> = {}): Map<string, number> {
   const present = new Set(everyone);
-  const ranked = [...new Set(active)].filter((id) => present.has(id));
+  const pins = everyone.filter((id) => pinned[id] !== undefined);
+  const isPinned = new Set(pins);
+  const ranked = [...new Set(active)].filter((id) => present.has(id) && !isPinned.has(id));
   const placed = new Set(ranked);
-  const rest = everyone.filter((id) => !placed.has(id));
+  const rest = everyone.filter((id) => !placed.has(id) && !isPinned.has(id));
   for (let i = rest.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     [rest[i], rest[j]] = [rest[j] as string, rest[i] as string];
   }
-  return new Map([...ranked, ...rest].map((id, n) => [id, n + 1]));
+  const numbers = new Map<string, number>();
+  let last = everyone.length;
+  for (const id of pins) {
+    const pin = pinned[id] as Pin;
+    numbers.set(id, pin === "last" ? last-- : pin);
+  }
+  const taken = new Set(numbers.values());
+  let n = 1;
+  for (const id of [...ranked, ...rest]) {
+    while (taken.has(n)) n++;
+    numbers.set(id, n++);
+  }
+  return numbers;
 }
 
 /** A ladder nickname: the format with `{n}` filled in, cut to Discord's 32 characters. */

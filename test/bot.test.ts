@@ -313,6 +313,16 @@ test("nickname ladder: the active by beans first, the rest shuffled after them, 
   expect(ladder([], [], Math.random).size).toBe(0);
 });
 
+test("nickname ladder: pinned members keep their number, the rest are numbered around them", () => {
+  const everyone = ["a", "b", "c", "d"];
+  const last = ladder(["a", "b", "c"], everyone, () => 0, { a: "last" });
+  expect(last.get("a")).toBe(4);
+  expect([last.get("b"), last.get("c"), last.get("d")]).toEqual([1, 2, 3]);
+  const fixed = ladder(["a", "b", "c"], everyone, () => 0, { c: 1, gone: 2 });
+  expect(fixed.get("c")).toBe(1);
+  expect([fixed.get("a"), fixed.get("b"), fixed.get("d")]).toEqual([2, 3, 4]);
+});
+
 test("nickname ladder: names from the format, and only ladder names are restored over", () => {
   expect(ladderNick("đẹp trai {n}", 7)).toBe("đẹp trai 7");
   expect(ladderNick("x".repeat(40) + "{n}", 1)).toHaveLength(32);
@@ -328,6 +338,8 @@ test("nickname ladder settings are checked, and a test bot never renames anyone"
   expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "đẹp trai" } })).toThrow("needs {n}");
   expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "đẹp trai {n}", exclude: ["me"] } })).toThrow("nicknames.exclude[0]");
   expect(parseConfig({ ...base, nicknames: { enabled: true, format: "đẹp trai {n}" } }).nicknames.hour).toBe(0);
+  expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "{n}", pinned: { "100000000000000001": "first" } } })).toThrow("or \"last\"");
+  expect(parseConfig({ ...base, nicknames: { enabled: true, format: "{n}", pinned: { "100000000000000001": "last" } } }).nicknames.pinned).toEqual({ "100000000000000001": "last" });
   const { config, notes } = scopeToChannels(parseConfig({ ...base, onlyChannels: ["100000000000000099"], nicknames: { enabled: true, format: "đẹp trai {n}" } }, { scope: false }));
   expect(config.nicknames.enabled).toBe(false);
   expect(notes).toContain("nicknames");
