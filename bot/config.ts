@@ -3,7 +3,7 @@
 // agent (or a person) can turn a feature on or move it to another channel without a redeploy.
 // config/bot.example.json shows every field.
 
-import type { Rank } from "./logic.ts";
+import type { Pin, Rank } from "./logic.ts";
 
 export interface BotConfig {
   guildId: string;
@@ -41,6 +41,14 @@ export interface BotConfig {
   wrapped: { enabled: boolean; channelId: string; weekday: number; hour: number };
   /** A question or poll each evening to get people talking: from the AI if it's on, else from `prompts`. */
   evening: { enabled: boolean; channelId: string; hour: number; pollHours: number; about: string; prompts: string[] };
+  /**
+   * The nickname ladder: once a day (at `hour`), every member's nickname becomes `format` with their
+   * place on the leaderboard over `windowDays` as {n}. Never the server owner, bots or `exclude`;
+   * their own nicknames come back when it's switched off. `pinned` fixes a member's number (user ID
+   * to a number, or "last") whatever their activity. Members join or leave with /`command` on|off, or
+   * by renaming themselves.
+   */
+  nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin>; command: string };
   /** daily-drip's match log, copied next to this bot by the server: Valorant in Wrapped and /ask. */
   valorant: { enabled: boolean; matchesFile: string };
   /** A small Claude model for the barista: /ask over the server's own messages, Wrapped lines, evening topics. */
@@ -83,6 +91,7 @@ const DEFAULTS: BotConfig = {
   order: { enabled: false, menu: {} },
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
+  nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
   evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
@@ -179,6 +188,19 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!(c.evening.pollHours >= 1 && c.evening.pollHours <= 768)) problems.push("evening.pollHours must be 1-768");
     if (!c.evening.prompts.length) problems.push("evening.prompts needs at least one, for when the AI is off");
   }
+  if (c.nicknames.enabled) {
+    if (!c.nicknames.format.includes("{n}")) problems.push("nicknames.format needs {n}, the member's place");
+    if (c.nicknames.format.replace("{n}", "999").length > 32) problems.push("nicknames.format is too long for a 32-character nickname");
+    if (!(c.nicknames.windowDays >= 1)) problems.push("nicknames.windowDays must be 1 or more");
+    if (!(c.nicknames.hour >= 0 && c.nicknames.hour <= 23)) problems.push("nicknames.hour must be 0-23");
+    if (!/^[a-z0-9_-]{1,22}$/.test(c.nicknames.command)) problems.push("nicknames.command may only use a-z, 0-9, - and _ (1-22)");
+    c.nicknames.exclude.forEach((x, i) => id(`nicknames.exclude[${i}]`, x));
+    if (!isPlain(c.nicknames.pinned)) problems.push("nicknames.pinned must be an object of user ID to a number or \"last\"");
+    else for (const [user, pin] of Object.entries(c.nicknames.pinned)) {
+      id(`nicknames.pinned key`, user);
+      if (pin !== "last" && !(Number.isInteger(pin) && pin >= 0)) problems.push(`nicknames.pinned["${user}"] must be a whole number (0 or more) or "last"`);
+    }
+  }
   if (c.ai.enabled) {
     if (!(c.ai.dailyBudgetUsd > 0)) problems.push("ai.dailyBudgetUsd must be more than 0");
     if (!["low", "medium", "high"].includes(c.ai.effort)) problems.push("ai.effort must be low, medium or high");
@@ -194,7 +216,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
 
 /**
  * A test bot keeps to its channels. Whatever would act on the rest of the server is switched off,
- * whatever the file says: role changes (ranks, game roles, customer of the day), voice rooms, voice
+ * whatever the file says: role changes (ranks, game roles, customer of the day), nicknames, voice rooms, voice
  * tracking (it would record everyone in voice), greetings, and posts aimed at other channels. The
  * notes say what was switched off, for the startup log.
  */
@@ -209,6 +231,7 @@ export function scopeToChannels(input: BotConfig): { config: BotConfig; notes: s
   };
   off("voice tracking", c.voice.enabled, () => (c.voice.enabled = false));
   off("rank roles", c.beans.ranks.length > 0, () => (c.beans.ranks = []));
+  off("nicknames", c.nicknames.enabled, () => (c.nicknames.enabled = false));
   off("voice rooms", c.voiceRooms.enabled, () => (c.voiceRooms.enabled = false));
   off("game roles", c.gameRoles.enabled, () => (c.gameRoles.enabled = false));
   off("greetings", c.greeter.enabled, () => (c.greeter.enabled = false));

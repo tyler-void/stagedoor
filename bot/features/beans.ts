@@ -2,15 +2,14 @@
 // with other people, and by checking in each day. Beans in the last `windowDays` decide a member's
 // café rank, a role the bot gives and takes away itself.
 
-import { EmbedBuilder, Events, type GuildMember, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { EmbedBuilder, Events, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { checkinBeans, countedVoice, dayKey, daysBefore, duration, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
 import { checkAchievements } from "./achievements.ts";
+import { ladderLine } from "./nicknames.ts";
 
 const lastEarned = new Map<string, number>();
-
-const displayName = (m: GuildMember) => m.displayName || m.user.username;
 
 /** Days the bot has been counting, from its first start (kept in the store). */
 function watchedDays(ctx: Ctx): number {
@@ -84,6 +83,8 @@ export const beans: Feature = {
           { name: "All time", value: `${all.beans} beans · 🎙️ ${duration(all.voiceSeconds)} · 💬 ${all.messages}`, inline: false },
           { name: "Check-in streak", value: streak.lastDay ? `🔥 ${streak.streak} day${streak.streak === 1 ? "" : "s"} (last: ${streak.lastDay})` : "never checked in: try /checkin", inline: false },
         );
+      const ladder = ladderLine(ctx, user.id);
+      if (ladder) embed.addFields({ name: "🪜 Nickname ladder", value: ladder, inline: false });
       await i.reply({ embeds: [embed] });
     },
 
@@ -154,7 +155,7 @@ export const beans: Feature = {
       const channelOf = new Map(seats.map((s) => [s.userId, s.channelId]));
       for (const userId of counted) {
         const member = guild.members.cache.get(userId);
-        ctx.store.add(userId, day, { voiceSeconds: 60, beans: c.beans.enabled ? c.beans.perVoiceMinute : 0 }, member ? displayName(member) : undefined);
+        ctx.store.add(userId, day, { voiceSeconds: 60, beans: c.beans.enabled ? c.beans.perVoiceMinute : 0 }, member?.user.username); // usernames, like messages: nicknames can change daily
         if (night) ctx.store.addNight(userId, day, 60);
         ctx.store.extendSession(userId, now.getTime());
       }

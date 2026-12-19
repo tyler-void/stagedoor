@@ -19,12 +19,13 @@ import { bestBrews } from "./features/bestBrews.ts";
 import { cafe } from "./features/cafe.ts";
 import { evening } from "./features/evening.ts";
 import { gameRoles } from "./features/gameRoles.ts";
+import { nicknames } from "./features/nicknames.ts";
 import { rooms } from "./features/rooms.ts";
 import { valorant } from "./features/valorant.ts";
 import { wrapped } from "./features/wrapped.ts";
 import { Store } from "./store.ts";
 
-const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, valorant, barista, wrapped, evening];
+const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, wrapped, evening];
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
@@ -104,7 +105,7 @@ client.on(Events.InteractionCreate, async (i) => {
   try {
     if (i.isChatInputCommand()) {
       const name = config.commandPrefix && i.commandName.startsWith(config.commandPrefix) ? i.commandName.slice(config.commandPrefix.length) : i.commandName;
-      const run = FEATURES.find((f) => f.command?.[name])?.command?.[name];
+      const run = FEATURES.find((f) => f.command?.[name])?.command?.[name] ?? FEATURES.map((f) => f.named?.(config, name)).find(Boolean);
       if (run) await run(ctx, i);
     } else if (i.isButton()) {
       const [prefix, value = ""] = i.customId.split(/:(.*)/s);
