@@ -45,9 +45,10 @@ export interface BotConfig {
    * The nickname ladder: once a day (at `hour`), every member's nickname becomes `format` with their
    * place on the leaderboard over `windowDays` as {n}. Never the server owner, bots or `exclude`;
    * their own nicknames come back when it's switched off. `pinned` fixes a member's number (user ID
-   * to a number, or "last") whatever their activity.
+   * to a number, or "last") whatever their activity. Members join or leave with /`command` on|off, or
+   * by renaming themselves.
    */
-  nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin> };
+  nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin>; command: string };
   /** daily-drip's match log, copied next to this bot by the server: Valorant in Wrapped and /ask. */
   valorant: { enabled: boolean; matchesFile: string };
   /** A small Claude model for the barista: /ask over the server's own messages, Wrapped lines, evening topics. */
@@ -90,7 +91,7 @@ const DEFAULTS: BotConfig = {
   order: { enabled: false, menu: {} },
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
-  nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {} },
+  nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
   evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
@@ -192,6 +193,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (c.nicknames.format.replace("{n}", "999").length > 32) problems.push("nicknames.format is too long for a 32-character nickname");
     if (!(c.nicknames.windowDays >= 1)) problems.push("nicknames.windowDays must be 1 or more");
     if (!(c.nicknames.hour >= 0 && c.nicknames.hour <= 23)) problems.push("nicknames.hour must be 0-23");
+    if (!/^[a-z0-9_-]{1,22}$/.test(c.nicknames.command)) problems.push("nicknames.command may only use a-z, 0-9, - and _ (1-22)");
     c.nicknames.exclude.forEach((x, i) => id(`nicknames.exclude[${i}]`, x));
     if (!isPlain(c.nicknames.pinned)) problems.push("nicknames.pinned must be an object of user ID to a number or \"last\"");
     else for (const [user, pin] of Object.entries(c.nicknames.pinned)) {

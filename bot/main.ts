@@ -105,7 +105,7 @@ client.on(Events.InteractionCreate, async (i) => {
   try {
     if (i.isChatInputCommand()) {
       const name = config.commandPrefix && i.commandName.startsWith(config.commandPrefix) ? i.commandName.slice(config.commandPrefix.length) : i.commandName;
-      const run = FEATURES.find((f) => f.command?.[name])?.command?.[name];
+      const run = FEATURES.find((f) => f.command?.[name])?.command?.[name] ?? FEATURES.map((f) => f.named?.(config, name)).find(Boolean);
       if (run) await run(ctx, i);
     } else if (i.isButton()) {
       const [prefix, value = ""] = i.customId.split(/:(.*)/s);

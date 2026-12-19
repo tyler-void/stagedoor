@@ -18,6 +18,8 @@ export interface Feature {
   /** Slash commands, built from the current settings (re-registered when they change). */
   commands?(config: BotConfig): RESTPostAPIChatInputApplicationCommandsJSONBody[];
   command?: Record<string, (ctx: Ctx, i: ChatInputCommandInteraction) => Promise<void>>;
+  /** A command whose name comes from the settings: its handler when `name` is it. */
+  named?(config: BotConfig, name: string): ((ctx: Ctx, i: ChatInputCommandInteraction) => Promise<void>) | undefined;
   /** Buttons whose custom ID starts with `prefix:`. */
   button?: { prefix: string; run(ctx: Ctx, i: ButtonInteraction, value: string): Promise<void> };
   /** Gateway listeners, attached once. */

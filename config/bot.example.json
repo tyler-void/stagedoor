@@ -161,13 +161,14 @@
     ]
   },
   "nicknames": {
-    "$comment": "Once a day at `hour`, every member's nickname becomes `format` with {n} = their place on the leaderboard (beans over windowDays); members without activity follow in random order. The server owner, bots and `exclude` are skipped; `pinned` maps a user ID to a fixed number or \"last\". Turning it off gives everyone their own nickname back.",
+    "$comment": "Once a day at `hour`, every member's nickname becomes `format` with {n} = their place on the leaderboard (beans over windowDays); members without activity follow in random order. The server owner, bots and `exclude` are skipped; `pinned` maps a user ID to a fixed number or \"last\". Members leave with /<command> off or by giving themselves another nickname, and come back with /<command> on or a \"đẹp trai …\" nickname. Turning it off gives everyone their own nickname back.",
     "enabled": false,
     "format": "đẹp trai {n}",
     "windowDays": 30,
     "hour": 0,
     "exclude": [],
-    "pinned": {}
+    "pinned": {},
+    "command": "dep-trai"
   },
   "valorant": {
     "enabled": true,

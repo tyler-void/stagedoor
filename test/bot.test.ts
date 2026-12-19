@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { inScope, parseConfig, scopeToChannels } from "../bot/config.ts";
-import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, hourIn, isLadderNick, isNight, ladder, ladderNick, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
+import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, climb, hourIn, isLadderNick, isNight, ladder, ladderNick, looksLikeLadder, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
 import { Store } from "../bot/store.ts";
 
 const RANKS: Rank[] = [
@@ -333,12 +333,26 @@ test("nickname ladder: names from the format, and only ladder names are restored
   expect(isLadderNick("(+) {n}", "(+) 3")).toBe(true);
 });
 
+test("nickname ladder: a nickname that reads as a ladder name, and the next step up", () => {
+  expect(looksLikeLadder("đẹp trai {n}", "dep trai 3")).toBe(true);
+  expect(looksLikeLadder("đẹp trai {n}", "ĐẸP TRAI")).toBe(true);
+  expect(looksLikeLadder("đẹp trai {n}", "Minh")).toBe(false);
+  expect(looksLikeLadder("đẹp trai {n}", null)).toBe(false);
+  expect(looksLikeLadder("{n}", "7")).toBe(false);
+  const rows = [{ userId: "a", beans: 50 }, { userId: "b", beans: 50 }, { userId: "c", beans: 12 }];
+  expect(climb(rows, "a")).toBe("top");
+  expect(climb(rows, "b")).toEqual({ aheadId: "a", need: 1 });
+  expect(climb(rows, "c")).toEqual({ aheadId: "b", need: 39 });
+  expect(climb(rows, "zz")).toBeNull();
+});
+
 test("nickname ladder settings are checked, and a test bot never renames anyone", () => {
   const base = { guildId: "100000000000000000" };
   expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "đẹp trai" } })).toThrow("needs {n}");
   expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "đẹp trai {n}", exclude: ["me"] } })).toThrow("nicknames.exclude[0]");
   expect(parseConfig({ ...base, nicknames: { enabled: true, format: "đẹp trai {n}" } }).nicknames.hour).toBe(0);
   expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "{n}", pinned: { "100000000000000001": "first" } } })).toThrow("or \"last\"");
+  expect(() => parseConfig({ ...base, nicknames: { enabled: true, format: "{n}", command: "Dep Trai" } })).toThrow("nicknames.command");
   expect(parseConfig({ ...base, nicknames: { enabled: true, format: "{n}", pinned: { "100000000000000001": "last" } } }).nicknames.pinned).toEqual({ "100000000000000001": "last" });
   const { config, notes } = scopeToChannels(parseConfig({ ...base, onlyChannels: ["100000000000000099"], nicknames: { enabled: true, format: "đẹp trai {n}" } }, { scope: false }));
   expect(config.nicknames.enabled).toBe(false);

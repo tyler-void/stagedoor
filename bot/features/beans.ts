@@ -7,6 +7,7 @@ import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { checkinBeans, countedVoice, dayKey, daysBefore, duration, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
 import { checkAchievements } from "./achievements.ts";
+import { ladderLine } from "./nicknames.ts";
 
 const lastEarned = new Map<string, number>();
 
@@ -82,6 +83,8 @@ export const beans: Feature = {
           { name: "All time", value: `${all.beans} beans · 🎙️ ${duration(all.voiceSeconds)} · 💬 ${all.messages}`, inline: false },
           { name: "Check-in streak", value: streak.lastDay ? `🔥 ${streak.streak} day${streak.streak === 1 ? "" : "s"} (last: ${streak.lastDay})` : "never checked in: try /checkin", inline: false },
         );
+      const ladder = ladderLine(ctx, user.id);
+      if (ladder) embed.addFields({ name: "🪜 Nickname ladder", value: ladder, inline: false });
       await i.reply({ embeds: [embed] });
     },
 

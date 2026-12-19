@@ -139,6 +139,28 @@ export function isLadderNick(format: string, nick: string | null): boolean {
   return new RegExp(`^${pattern}$`).test(nick);
 }
 
+/**
+ * Whether a nickname reads as a ladder name, loosely: it starts like the format, accents and case
+ * ignored ("dep trai 3", "ĐẸP TRAI"). A member giving themselves one means "put me on the ladder".
+ */
+export function looksLikeLadder(format: string, nick: string | null): boolean {
+  if (!nick) return false;
+  const prefix = foldName(format.split("{n}")[0] ?? "");
+  return prefix.length > 0 && foldName(nick).startsWith(prefix);
+}
+
+/**
+ * The next step up the ladder for one member, from the leaderboard rows (most beans first) of those
+ * on it: the member just ahead and the beans needed to pass them, "top", or null without beans.
+ */
+export function climb(rows: { userId: string; beans: number }[], userId: string): { aheadId: string; need: number } | "top" | null {
+  const at = rows.findIndex((r) => r.userId === userId);
+  if (at === -1) return null;
+  if (at === 0) return "top";
+  const ahead = rows[at - 1] as { userId: string; beans: number };
+  return { aheadId: ahead.userId, need: Math.max(1, ahead.beans - (rows[at] as { beans: number }).beans + 1) };
+}
+
 /** "3h 25m", "12m", "0m". */
 export function duration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
