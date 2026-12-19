@@ -90,7 +90,7 @@ async function renumber(ctx: Ctx) {
       ctx.log(`nicknames: couldn't rename ${m.user.username}: ${(err as Error).message}`);
     }
   }
-  const top = [...numbers].slice(0, 3).map(([id, num]) => `${num}. ${people.get(id)?.user.username}`).join(", ");
+  const top = [...numbers].sort((x, y) => x[1] - y[1]).slice(0, 3).map(([id, num]) => `${num}. ${people.get(id)?.user.username}`).join(", ");
   ctx.log(`nicknames: ${numbers.size} on the ladder (${active.filter((id) => numbers.has(id)).length} by activity), ${changed} renamed, ${unreachable} out of the bot's reach; top: ${top}`);
 }
 
