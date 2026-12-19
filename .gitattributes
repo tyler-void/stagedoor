@@ -5,3 +5,7 @@
 Dockerfile text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+
+# The knowledge store is byte-canonical: never convert its line endings.
+.knowledge/** text eol=lf
+.githooks/* text eol=lf

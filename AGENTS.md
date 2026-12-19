@@ -53,3 +53,11 @@ ssh msi-server 'cd ~/mini-monster && docker compose build -q && docker compose u
 
 A good start logs `running; press Ctrl+C to stop`. The token is only in `~/mini-monster/.env`
 (mode 600): never print it.
+
+## Project knowledge (enouement)
+
+This repository records why the code is the way it is with enouement (`.knowledge/`, modules `src`,
+`bot` and `deploy`). Before changing code run `enou brief <paths>`; after a change, capture what was
+learned with `enou record` (drafts only); never run `enou accept`, `reject` or `redact`, which are the
+owner's. The git hooks in `.githooks/` run `enou lint` (`git config core.hooksPath .githooks` once
+per clone); they do nothing where `enou` isn't installed.
