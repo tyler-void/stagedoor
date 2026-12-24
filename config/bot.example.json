@@ -171,6 +171,11 @@
     "pinned": {},
     "command": "dep-trai"
   },
+  "table": {
+    "enabled": true,
+    "maxPeople": 12,
+    "title": "Bàn số 1, tuần {week}"
+  },
   "scarf": {
     "enabled": true
   },
