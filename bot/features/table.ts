@@ -4,7 +4,7 @@
 import { AttachmentBuilder, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, daysBefore, duration, fill } from "../logic.ts";
-import { type Guest, type Pair, plainName, ringsOf, type Seats, seat, seated } from "../table.ts";
+import { DRINKS, type Guest, type Pair, plainName, ringsOf, type Seats, seat, seated } from "../table.ts";
 import type { Job } from "../drawTable.ts";
 
 const SEATS = "table.seats";
@@ -52,7 +52,7 @@ function setTable(ctx: Ctx): { week: string; guests: Guest[]; others: Guest[]; p
   try {
     const kept = JSON.parse(ctx.store.get(SEATS) ?? "null");
     const spot = (p: unknown) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
-    if (kept?.now && kept.rings && Object.values(kept.now).every(spot) && Object.values(kept.rings).every((r) => Array.isArray(r) && r.every(spot))) before = kept;
+    if (kept?.now && kept.rings && Object.values(kept.now).every(spot) && Object.values(kept.rings).every((r) => Array.isArray(r) && r.every(spot)) && kept.drinks && Object.keys(kept.now).every((id) => Number.isInteger(kept.drinks[id]) && kept.drinks[id] >= 0 && kept.drinks[id] < DRINKS.length)) before = kept;
   } catch {
     // unreadable: everyone sits down anew
   }
@@ -94,9 +94,9 @@ async function make(ctx: Ctx): Promise<Drawn | null> {
   const text = [
     guests.map((g) => `<@${g.id}> ${hours(g)}`).join(" · "),
     others.length ? `Also dropped by: ${others.slice(0, OTHERS).map((g) => `<@${g.id}>`).join(" ")}${others.length > OTHERS ? ` and ${others.length - OTHERS} more` : ""}` : "",
-    "-# A ring is an hour in voice, the last one still being drawn. Darker: after midnight. Closer cups: more time together.",
+    "-# A ring is an hour in voice, the last one still being drawn. Everyone's drink has its own colour. Darker: after midnight. Closer cups: more time together.",
   ];
-  const alt = `${title}. Coffee rings on a paper table, one per hour in voice. ${guests.map((g) => `${nameOf(g.id)}: ${hours(g)}, ${night(g)}% after midnight`).join("; ")}.${nearest ? ` Closest together: ${nameOf(nearest.a)} and ${nameOf(nearest.b)}, ${duration(nearest.seconds)}.` : ""}`;
+  const alt = `${title}. Rings left by everyone's drinks on a paper table, one per hour in voice. ${guests.map((g) => `${nameOf(g.id)}: ${hours(g)}, ${night(g)}% after midnight`).join("; ")}.${nearest ? ` Closest together: ${nameOf(nearest.a)} and ${nameOf(nearest.b)}, ${duration(nearest.seconds)}.` : ""}`;
   return { image, text: text.filter(Boolean).join("\n"), alt: alt.slice(0, 1024) };
 }
 

@@ -2,13 +2,15 @@
 //
 // - A ring is an hour in voice; the last one is only as long as that hour is so far. A person's cup
 //   has its own size.
+// - Everyone drinks something of their own, and its stain has that colour, as their name tag does:
+//   coffee, butterfly pea tea, matcha and so on. Neighbours get colours that are far apart.
 // - Cups stand closer the more time two people spent in voice together.
 // - A ring is darker the more of that day's voice was after midnight.
 //
 // A ring gets its place when it's first made and keeps it (Seats, kept in the store): seats shift a
 // little as the week goes on, so a cup wanders, but nothing already on the table ever moves.
 //
-// Stains are drawn as pigment: each adds to a layer of coffee, and the paper shows through it the
+// Stains are drawn as pigment: each adds to a layer of its drink, and the paper shows through it the
 // less, the thicker it is, so overlaps darken by themselves. The dark edge imitates the look of the
 // coffee-ring effect (Deegan et al., Nature 389, 827, 1997); the flow behind it isn't modelled.
 //
@@ -35,6 +37,8 @@ export interface Seats {
   week: string;
   now: Record<string, [number, number]>;
   rings: Record<string, [number, number][]>;
+  /** What everyone drinks this week: a place in DRINKS. */
+  drinks: Record<string, number>;
 }
 export interface Ring {
   x: number;
@@ -46,7 +50,21 @@ export interface Ring {
   /** Share of that day's voice after midnight, 0 to 1. */
   night: number;
   seed: number;
+  /** A place in DRINKS. */
+  drink: number;
 }
+
+/** How much red, green and blue a layer of each drink takes away, and its colour as ink on a name tag. */
+export const DRINKS = [
+  { name: "coffee", takes: [0.32, 0.6, 0.98], ink: "#6b3a1c" },
+  { name: "butterfly pea tea", takes: [0.86, 0.6, 0.3], ink: "#2b4f82" },
+  { name: "matcha", takes: [0.66, 0.4, 0.95], ink: "#4a6426" },
+  { name: "hibiscus tea", takes: [0.3, 0.88, 0.66], ink: "#96304a" },
+  { name: "orange juice", takes: [0.12, 0.47, 1.1], ink: "#a05404" },
+  { name: "taro milk tea", takes: [0.56, 0.82, 0.38], ink: "#69437f" },
+  { name: "bamboo charcoal", takes: [0.74, 0.72, 0.68], ink: "#403c3a" },
+  { name: "mint tea", takes: [0.9, 0.42, 0.55], ink: "#1f675c" },
+] as const;
 
 // ---------- seeded chance: the same week, person and hour always give the same stain ----------
 
@@ -73,17 +91,30 @@ export function dice(seed: number): () => number {
 
 const seconds = (g: Guest) => g.days.reduce((sum, d) => sum + d.seconds, 0);
 /** A cup of their own size, the same every week. */
-export const cupOf = (id: string) => 74 + (hash(`cup ${id}`) % 41);
+export const cupOf = (id: string) => 62 + (hash(`cup ${id}`) % 31);
 const AREA = { left: 215, right: WIDTH - 215, top: 285, bottom: HEIGHT - 265 };
 const keepIn = (p: [number, number]): [number, number] => [Math.min(AREA.right, Math.max(AREA.left, p[0])), Math.min(AREA.bottom, Math.max(AREA.top, p[1]))];
 
+/** How far from the seat a ring may land, when this many are there already. */
+const spread = (left: number) => (left === 0 ? 8 : 24 + 9 * Math.sqrt(left));
+/** How far someone's pile reaches from their seat. */
+const pile = (g: Guest) => cupOf(g.id) + spread(Math.ceil(seconds(g) / HOUR) - 1);
+
 /**
- * How far apart two cups want to stand: nearly touching when neither was there without the other. An
- * hour's visitor isn't inseparable from a regular just because the regular is always in.
+ * How far apart two cups want to stand: the piles just run into each other when neither was there
+ * without the other, and stand clear of each other when they never met. An hour's visitor isn't
+ * inseparable from a regular just because the regular is always in.
  */
-function wanted(a: Guest, b: Guest, together: number): number {
-  const share = Math.min(1, together / Math.max(1, Math.sqrt(seconds(a) * seconds(b))));
-  return 430 - 275 * share;
+const wanted = (a: Guest, b: Guest, together: number) => (pile(a) + pile(b)) * (1.1 - 0.3 * shareOf(a, b, together));
+const shareOf = (a: Guest, b: Guest, together: number) => Math.min(1, together / Math.max(1, Math.sqrt(seconds(a) * seconds(b))));
+
+/** What a newcomer drinks: of the least poured, the colour furthest from what stands near them. */
+function pour(at: [number, number], others: { at: [number, number]; drink: number }[]): number {
+  const poured = DRINKS.map((_, n) => others.filter((o) => o.drink === n).length);
+  const least = Math.min(...poured);
+  const unlike = (a: number, b: number) => Math.hypot(...DRINKS[a]!.takes.map((t, i) => t - (DRINKS[b]!.takes[i] as number)));
+  const clash = (n: number) => others.reduce((sum, o) => sum + 1 / ((0.15 + unlike(n, o.drink)) * (120 + Math.hypot(at[0] - o.at[0], at[1] - o.at[1]))), 0);
+  return DRINKS.map((_, n) => n).filter((n) => poured[n] === least).reduce((best, n) => (clash(n) < clash(best) ? n : best));
 }
 
 /** Those who get a cup: the most voice first. */
@@ -93,7 +124,7 @@ export const seated = (guests: Guest[], max: number) =>
 /** How far a cup may be pushed at one update once it has a seat. */
 const NUDGE = 30;
 /** The table is wider than it is deep, and so is the company around it. */
-const WIDE = 1.45;
+const WIDE = 1.2;
 
 /**
  * The seats after this update. People keep theirs, moved a little towards where their company sits;
@@ -113,7 +144,8 @@ export function seat(week: string, guests: Guest[], pairs: Pair[], before: Seats
     const roll = dice(hash(`${week} seat ${g.id}`));
     const friend = [...at.keys()].map((id) => ({ id, s: shared(id, g.id) })).sort((a, b) => b.s - a.s || (a.id < b.id ? -1 : 1))[0];
     const [fx, fy] = friend && friend.s > 0 ? (at.get(friend.id) as [number, number]) : [WIDTH / 2, (AREA.top + AREA.bottom) / 2];
-    const angle = roll() * Math.PI * 2;
+    // Beside their friend rather than above or below: names and tags read across.
+    const angle = (roll() - 0.5) * 1.6 + (roll() < 0.5 ? Math.PI : 0);
     const away = friend ? wanted(g, guests.find((x) => x.id === friend.id) as Guest, friend.s) : 0;
     at.set(g.id, keepIn([fx + Math.cos(angle) * away * WIDE, fy + Math.sin(angle) * away]));
   }
@@ -128,8 +160,8 @@ export function seat(week: string, guests: Guest[], pairs: Pair[], before: Seats
         const [dx, dy] = [q[0] - p[0], q[1] - p[1]];
         const d = Math.hypot(dx / WIDE, dy) || 1;
         const want = wanted(a, b, shared(a.id, b.id));
-        // Strangers only need room; friends are pulled in as well as kept apart.
-        const pull = shared(a.id, b.id) > 0 ? d - want : Math.min(0, d - want);
+        // Room for everyone's pile comes first; the more two were together, the more they're also pulled in.
+        const pull = d < want ? d - want : (d - want) * 0.4 * shareOf(a, b, shared(a.id, b.id));
         const k = (cool * pull) / d; // the same share of both axes, so the wide metric holds
         at.set(a.id, keepIn([p[0] + dx * k, p[1] + dy * k]));
         at.set(b.id, keepIn([q[0] - dx * k, q[1] - dy * k]));
@@ -151,12 +183,14 @@ export function seat(week: string, guests: Guest[], pairs: Pair[], before: Seats
     while (left.length < Math.ceil(seconds(g) / HOUR)) {
       const roll = dice(hash(`${week} ring ${g.id} ${left.length}`));
       const angle = roll() * Math.PI * 2;
-      const away = Math.sqrt(roll()) * (left.length === 0 ? 8 : 34 + 12 * Math.sqrt(left.length));
+      const away = Math.sqrt(roll()) * spread(left.length);
       left.push([Math.round(x + Math.cos(angle) * away), Math.round(y + Math.sin(angle) * away)]);
     }
     rings[g.id] = left;
   }
-  return { week, now, rings };
+  const drinks: Seats["drinks"] = { ...old?.drinks };
+  for (const g of guests) drinks[g.id] ??= pour(now[g.id] as [number, number], Object.entries(drinks).map(([id, drink]) => ({ at: now[id] as [number, number], drink })));
+  return { week, now, rings, drinks };
 }
 
 /** A person's rings, hour by hour through their week. */
@@ -169,7 +203,7 @@ export function ringsOf(g: Guest, seats: Seats): Ring[] {
     // The day this hour began on: its share after midnight is the ring's shade.
     let passed = 0;
     const day = g.days.find((d) => (passed += d.seconds) > n * HOUR);
-    out.push({ x: place[0], y: place[1], r: cupOf(g.id), part: Math.min(1, total / HOUR - n), night: day ? Math.min(1, day.night / Math.max(1, day.seconds)) : 0, seed: hash(`${seats.week} stain ${g.id} ${n}`) });
+    out.push({ x: place[0], y: place[1], r: cupOf(g.id), part: Math.min(1, total / HOUR - n), night: day ? Math.min(1, day.night / Math.max(1, day.seconds)) : 0, seed: hash(`${seats.week} stain ${g.id} ${n}`), drink: seats.drinks[g.id] ?? 0 });
   }
   return out;
 }
@@ -188,8 +222,9 @@ function around(roll: () => number, n: number): (turn: number) => number {
   };
 }
 
-/** Adds one ring to the layer of coffee. */
-export function stain(coffee: Float32Array, ring: Ring): void {
+/** Adds one ring to the layers: how much red, green and blue is taken away at each spot. */
+export function stain(layers: Float32Array, ring: Ring): void {
+  const { takes } = DRINKS[ring.drink] ?? DRINKS[0];
   const roll = dice(ring.seed);
   const bend = [2, 3, 4, 5].map((k) => ({ k, by: ((roll() + 0.35) * 5.2) / k, at: roll() * Math.PI * 2 }));
   const fine = around(roll, 29);
@@ -198,7 +233,7 @@ export function stain(coffee: Float32Array, ring: Ring): void {
   const patchy = around(roll, 17);
   const from = roll();
   const squash = 0.95 + roll() * 0.1;
-  const strength = (0.32 + 0.78 * ring.night) * (0.7 + roll() * 0.6);
+  const strength = (0.42 + 0.68 * ring.night) * (0.7 + roll() * 0.6);
   const reach = ring.r * 1.06 + 20;
   for (let y = Math.max(0, Math.floor(ring.y - reach)); y < Math.min(HEIGHT, ring.y + reach); y++)
     for (let x = Math.max(0, Math.floor(ring.x - reach)); x < Math.min(WIDTH, ring.x + reach); x++) {
@@ -214,25 +249,25 @@ export function stain(coffee: Float32Array, ring: Ring): void {
       if (off < -1.6 || off > 1.6) continue;
       // How far round the hour has got: a full hour closes, except where the cup barely touched.
       const gone = (((turn - from) % 1) + 1) % 1;
-      const drawn = ring.part >= 1 ? 1 : smooth((ring.part - gone) * 9) * smooth(gone * 9);
+      const part = Math.max(0.22, ring.part); // a few minutes still leave a mark one can find
+      const drawn = ring.part >= 1 ? 1 : smooth((part - gone) * 9) * smooth(gone * 9);
       const touch = (0.1 + 0.9 * smooth((wet(turn) - 0.12) * 1.9)) * (0.75 + 0.5 * patchy(turn));
       // Flat and thin in the middle, a dark line where the edge dried, the outer one darker.
       const body = 0.55 * smooth((1.3 - Math.abs(off)) * 1.9);
       const edge = 0.6 * Math.exp(-(((off - 0.9) * half) ** 2) / 4.5) + 0.32 * Math.exp(-(((off + 0.9) * half) ** 2) / 4);
-      const i = y * WIDTH + x;
-      coffee[i] = (coffee[i] as number) + strength * touch * drawn * (body + edge);
+      const thick = strength * touch * drawn * (body + edge);
+      const i = (y * WIDTH + x) * 3;
+      for (let n = 0; n < 3; n++) layers[i + n] = (layers[i + n] as number) + thick * (takes[n] as number);
     }
 }
 const smooth = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
-/** How much of each colour a layer of coffee takes away. */
-const TAKES = [0.21, 0.42, 0.78] as const;
 const PAPER = [246, 237, 219] as const;
 
-/** Warm paper with a little cloud and grain, and the coffee on it, as RGB bytes. */
+/** Warm paper with a little cloud and grain, and what was spilled on it, as RGB bytes. */
 export function paint(week: string, rings: Ring[]): Uint8Array {
-  const coffee = new Float32Array(WIDTH * HEIGHT);
-  for (const r of rings) stain(coffee, r);
+  const layers = new Float32Array(WIDTH * HEIGHT * 3);
+  for (const r of rings) stain(layers, r);
   const roll = dice(hash(`${week} paper`));
   const [cols, rows] = [9, 7];
   const cloud = Array.from({ length: cols * rows }, roll);
@@ -250,8 +285,7 @@ export function paint(week: string, rings: Ring[]): Uint8Array {
       // Grain in 2×2 blocks, in few steps: it reads as paper and still packs small.
       const g = ((hash2(x >> 1, y >> 1) % 5) - 2) * 1.6;
       const i = y * WIDTH + x;
-      const layer = (coffee[i] as number) * (1 + g * 0.02);
-      for (let n = 0; n < 3; n++) out[i * 3 + n] = Math.max(0, Math.min(255, ((PAPER[n] as number) - shade * 16 + g) * Math.exp(-layer * (TAKES[n] as number))));
+      for (let n = 0; n < 3; n++) out[i * 3 + n] = Math.max(0, Math.min(255, ((PAPER[n] as number) - shade * 16 + g) * Math.exp(-(layers[i * 3 + n] as number) * (1 + g * 0.02))));
     }
   }
   return out;
