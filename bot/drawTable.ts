@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
 import { png } from "./scarf.ts";
-import { type Box, cloudOf, HEIGHT, paint, placeLabels, type Ring, WIDTH } from "./table.ts";
+import { type Box, cloudOf, DRINKS, HEIGHT, paint, placeLabels, type Ring, WIDTH } from "./table.ts";
 
 export interface Job {
   week: string;
@@ -16,6 +16,10 @@ export interface Job {
 const INK = "#4a2d22";
 const LABEL = 40;
 const TITLE = 62;
+/** Handwriting, as a waiter writes on a paper tablecloth; its stacked Vietnamese marks stay apart. */
+const FONT = "Playpen Sans";
+/** Room for the little cup mark before a name, in the colour of their rings. */
+const DOT = 42;
 const font = (file: string) => new Uint8Array(readFileSync(new URL(`./fonts/${file}`, import.meta.url)));
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -23,8 +27,8 @@ export async function drawTable(job: Job): Promise<Uint8Array> {
   await initWasm(readFileSync(new URL(import.meta.resolve("@resvg/resvg-wasm/index_bg.wasm")))).catch((err: unknown) => {
     if (!/already/i.test(String(err))) throw err;
   });
-  const options = { font: { fontBuffers: [font("Geist-Medium.ttf"), font("BricolageGrotesque-ExtraBold.ttf")], defaultFontFamily: "Geist" } };
-  const text = (x: number, y: number, size: number, family: string, s: string) => `<text x="${x}" y="${y}" font-size="${size}" font-family="${family}" fill="${INK}" xml:space="preserve">${esc(s)}</text>`;
+  const options = { font: { fontBuffers: [font("PlaypenSans-SemiBold.ttf")], defaultFontFamily: FONT } };
+  const text = (x: number, y: number, size: number, family: string, s: string, ink = INK) => `<text x="${x}" y="${y}" font-size="${size}" font-family="${family}" fill="${ink}" xml:space="preserve">${esc(s)}</text>`;
   const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}">${body}</svg>`;
   const widthOf = (size: number, family: string, s: string) => {
     const box = new Resvg(svg(text(0, 200, size, family, s)), options).getBBox();
@@ -32,14 +36,15 @@ export async function drawTable(job: Job): Promise<Uint8Array> {
   };
 
   const rgb = paint(job.week, job.guests.flatMap((g) => g.rings));
+  const inkOf = (n: number) => (DRINKS[job.guests[n]?.rings[0]?.drink ?? 0] ?? DRINKS[0]).ink;
   const said = job.guests.map((g) => `${g.name}  ${g.hours}`);
-  const sizes = said.map((s) => ({ w: widthOf(LABEL, "Geist", s) + 28, h: LABEL + 18 }));
-  const title: Box = { x: 40, y: 30, w: widthOf(TITLE, "Bricolage Grotesque", job.title) + 44, h: TITLE + 34 };
+  const sizes = said.map((s) => ({ w: widthOf(LABEL, FONT, s) + 28 + DOT, h: LABEL + 18 }));
+  const title: Box = { x: 40, y: 30, w: widthOf(TITLE, FONT, job.title) + 44, h: TITLE + 34 };
   const boxes = placeLabels(job.guests.map((g) => cloudOf(g.rings)), sizes, [title]);
   const over = new Resvg(
     svg(
-      text(62, 30 + TITLE + 4, TITLE, "Bricolage Grotesque", job.title) +
-        boxes.map((b, n) => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" fill="#f3e9d6" fill-opacity="0.88"/>${text(b.x + 14, b.y + LABEL + 1, LABEL, "Geist", said[n] as string)}`).join(""),
+      text(62, 30 + TITLE + 4, TITLE, FONT, job.title) +
+        boxes.map((b, n) => `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" fill="#f7efdf" fill-opacity="0.94"/><circle cx="${b.x + 32}" cy="${b.y + b.h / 2}" r="13" fill="none" stroke="${inkOf(n)}" stroke-width="7"/>${text(b.x + 14 + DOT, b.y + LABEL + 1, LABEL, FONT, said[n] as string, inkOf(n))}`).join(""),
     ),
     options,
   ).render();

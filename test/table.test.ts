@@ -4,7 +4,7 @@ import { parseConfig } from "../bot/config.ts";
 import { table, tableFile, weekNumber, weekStart, weekTable } from "../bot/features/table.ts";
 import { wrapped } from "../bot/features/wrapped.ts";
 import { Store } from "../bot/store.ts";
-import { type Box, cloudOf, DRAWABLE, type Guest, HEIGHT, paint, placeLabels, plainName, ringsOf, seat, seated, WIDTH } from "../bot/table.ts";
+import { type Box, cloudOf, DRAWABLE, DRINKS, type Guest, HEIGHT, paint, placeLabels, plainName, ringsOf, seat, seated, WIDTH } from "../bot/table.ts";
 
 const H = 3600;
 const WEEK = "2026-12-21";
@@ -50,11 +50,36 @@ test("an hour more for one moves nobody's rings, their own older ones included, 
   expect(next.rings.a).toHaveLength(1);
 });
 
-test("closer company sits closer, and an hour's visitor isn't inseparable from a regular", () => {
-  const people = [guest("reg1", [28]), guest("reg2", [27]), guest("visitor", [1]), guest("loner", [6])];
-  const s = seat(WEEK, people, [{ a: "reg1", b: "reg2", seconds: 26 * H }, { a: "reg1", b: "visitor", seconds: H }], null);
-  expect(gap(s, "reg1", "reg2")).toBeLessThan(260);
-  expect(gap(s, "reg1", "visitor")).toBeGreaterThan(gap(s, "reg1", "reg2") + 80);
+test("closer company sits closer, among people with as many hours", () => {
+  for (let n = 0; n < 10; n++) {
+    const people = ["a", "b", "c", "d"].map((x) => guest(`${x}${n}`, [6]));
+    const s = seat(WEEK, people, [{ a: `a${n}`, b: `b${n}`, seconds: 6 * H }, { a: `a${n}`, b: `c${n}`, seconds: 600 }], null);
+    expect(gap(s, `a${n}`, `b${n}`)).toBeLessThan(gap(s, `a${n}`, `d${n}`));
+  }
+});
+
+test("one can tell whose rings are whose: big piles of inseparable people don't land on each other", () => {
+  for (let n = 0; n < 20; n++) {
+    const [a, b] = [guest(`a${n}`, [23]), guest(`b${n}`, [21])];
+    const people = [a, b, ...[6, 6, 5, 2, 2, 1, 1].map((h, i) => guest(`${n}-${i}`, [h]))];
+    const s = seat(WEEK, people, [{ a: a.id, b: b.id, seconds: 20 * H }, ...people.slice(2, 5).map((p) => ({ a: a.id, b: p.id, seconds: 4 * H }))], null);
+    const far = (r: { x: number; y: number }, id: string) => Math.hypot(r.x - s.now[id]![0], r.y - s.now[id]![1]);
+    const strays = [...ringsOf(a, s).filter((r) => far(r, b.id) < far(r, a.id)), ...ringsOf(b, s).filter((r) => far(r, a.id) < far(r, b.id))];
+    expect(strays.length).toBeLessThanOrEqual(2);
+    expect(s.drinks[a.id]).not.toBe(s.drinks[b.id]!);
+  }
+});
+
+test("everyone keeps their drink all week, eight people have eight colours, and a name tag can be read", () => {
+  const people = Array.from({ length: 12 }, (_, i) => guest(`p${i}`, [12 - i]));
+  const first = seat(WEEK, people.slice(0, 8), [], null);
+  expect(new Set(Object.values(first.drinks)).size).toBe(8);
+  const later = seat(WEEK, people, [], first);
+  for (const [id, drink] of Object.entries(first.drinks)) expect(later.drinks[id]).toBe(drink);
+  expect(Math.max(...DRINKS.map((_, n) => Object.values(later.drinks).filter((d) => d === n).length))).toBe(2);
+  expect(ringsOf(people[3]!, later).every((r) => r.drink === later.drinks.p3)).toBe(true);
+  const light = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+  for (const d of DRINKS) expect((light("#f7efdf") + 0.05) / (light(d.ink) + 0.05)).toBeGreaterThan(4.5);
 });
 
 test("labels never cover each other or the title and never leave the page, for any company", () => {
@@ -90,7 +115,7 @@ test("names the font can draw: accents kept, fancy letters made plain, the rest 
 });
 
 test("every letter a name may keep is in the font", () => {
-  const font = readFileSync(new URL("../bot/fonts/Geist-Medium.ttf", import.meta.url));
+  const font = readFileSync(new URL("../bot/fonts/PlaypenSans-SemiBold.ttf", import.meta.url));
   const tables = Array.from({ length: font.readUInt16BE(4) }, (_, i) => 12 + i * 16);
   const cmap = font.readUInt32BE(tables.find((t) => font.toString("latin1", t, t + 4) === "cmap")! + 8);
   const has = new Set<number>();
@@ -189,12 +214,13 @@ test("seats are remembered, moved along on the hour, and set anew when what was 
   const later = JSON.parse(c.store.get("table.seats")!);
   expect(later.rings.ann.slice(0, 2)).toEqual(kept.rings.ann);
   expect(later.rings.ann).toHaveLength(3);
-  for (const odd of ["{", '{"week":"2026-12-21"}', '{"week":"2026-12-21","now":{"ann":"x"},"rings":{}}', '{"week":"2026-12-21","now":{},"rings":{"ann":[[null,1]]}}']) {
+  for (const odd of ["{", '{"week":"2026-12-21"}', '{"week":"2026-12-21","now":{"ann":"x"},"rings":{}}', '{"week":"2026-12-21","now":{},"rings":{"ann":[[null,1]]}}', JSON.stringify({ ...later, drinks: undefined }), JSON.stringify({ ...later, drinks: { ann: 99 } })]) {
     c.store.set("table.seats", odd);
     await table.everyMinute!(c.ctx);
     const now = JSON.parse(c.store.get("table.seats")!);
     expect(now.rings.ann.flat().every(Number.isFinite)).toBe(true);
     expect(now.now.ann.every(Number.isFinite)).toBe(true);
+    expect(now.drinks.ann).toBeLessThan(DRINKS.length);
   }
 });
 
@@ -204,7 +230,9 @@ test("drawing gets none of the bot's environment, and the words fit however many
   const spawn = spyOn(Bun, "spawn");
   try {
     const t = await weekTable(c.ctx, { fresh: true });
-    expect(spawn.mock.calls[0]![1]).toMatchObject({ env: {}, timeout: 30_000 });
+    const options = spawn.mock.calls[0]![1] as { env: unknown; timeout: number };
+    expect(options.env).toEqual({}); // not toMatchObject: an empty object there matches any environment
+    expect(options.timeout).toBe(30_000);
     expect(t!.text.length).toBeLessThanOrEqual(1024);
     expect(t!.text).toContain("and 36 more");
   } finally {
