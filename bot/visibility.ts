@@ -7,7 +7,7 @@ import type { Ctx } from "./context.ts";
 
 type Place = GuildBasedChannel | AnyThreadChannel;
 
-/** Threads and channels Discord says are gone, so they aren't asked about again. */
+/** Channels that are gone or closed to the bot, so they aren't asked about again until a restart. */
 const gone = new Set<string>();
 
 function canRead(place: Place, who: GuildMember | Role): boolean {
@@ -22,13 +22,14 @@ export function visibleFrom(guild: Guild, hereId: string): Set<string> {
   const here = guild.channels.cache.get(hereId);
   const out = new Set<string>();
   if (!here) return out;
-  out.add(hereId);
   const sees = (who: GuildMember | Role) => here.permissionsFor(who)?.has(PermissionFlagsBits.ViewChannel) ?? false;
   const readers: (GuildMember | Role)[] = [...guild.members.cache.filter((m) => !m.user.bot && sees(m)).values()];
   // The answer stays up: in an open channel, whoever joins later reads it too.
   const everyone = guild.roles.everyone;
   if (sees(everyone)) readers.push(everyone);
   if (readers.length === 0) return out;
+  // The place itself too: where history can't be scrolled back, an answer doesn't quote it either.
+  if (readers.every((r) => canRead(here, r))) out.add(hereId);
   for (const place of guild.channels.cache.values()) {
     if (place.type === ChannelType.PrivateThread) continue; // for the people in it: only `here` itself may be one
     if (readers.every((r) => canRead(place, r))) out.add(place.id);
@@ -46,13 +47,13 @@ export async function loadVisible(ctx: Ctx, hereId: string): Promise<Set<string>
     if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
   } catch (err) {
     ctx.log(`ask: the member list didn't load, so only this channel is used: ${(err as Error).message}`);
-    return new Set([hereId]);
+    return new Set([...visibleFrom(guild, hereId)].filter((id) => id === hereId));
   }
   const missing = ctx.store.indexedChannels().filter((id) => !guild.channels.cache.has(id) && !gone.has(id) && /^\d+$/.test(id));
   await Promise.all(
     missing.map((id) =>
       guild.channels.fetch(id).catch((err) => {
-        if ((err as { code?: number }).code === 10003) gone.add(id); // Unknown Channel
+        if ([10003, 50001].includes((err as { code?: number }).code ?? 0)) gone.add(id); // Unknown Channel, Missing Access
       }),
     ),
   );

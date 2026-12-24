@@ -24,18 +24,22 @@ export class Refs {
   }
 }
 
-export function namesOf(ctx: Ctx) {
+/**
+ * Names for the tags in a message. A channel's name is only for those who can see it: one that isn't
+ * in `visible` reads the same whether it's hidden, deleted or made up.
+ */
+export function namesOf(ctx: Ctx, visible: ReadonlySet<string>) {
   const guild = ctx.guild();
   return {
     user: (id: string) => guild.members.cache.get(id)?.displayName ?? ctx.store.totals(id, "0000-00-00").name ?? "someone",
     role: (id: string) => guild.roles.cache.get(id)?.name ?? "a role",
-    channel: (id: string) => (id === "valorant" ? "valorant-matches" : (guild.channels.cache.get(id)?.name ?? "an old channel")),
+    channel: (id: string) => (id === "valorant" ? "valorant-matches" : ((visible.has(id) && guild.channels.cache.get(id)?.name) || "unknown-channel")),
   };
 }
 
 /** One message as the model sees it: number, day, channel, author (today's name), text. */
-export function line(ctx: Ctx, refs: Refs, e: IndexEntry): string {
-  const names = namesOf(ctx);
+export function line(ctx: Ctx, refs: Refs, e: IndexEntry, visible: ReadonlySet<string>): string {
+  const names = namesOf(ctx, visible);
   const author = e.channelId === "valorant" ? e.author : (ctx.guild().members.cache.get(e.authorId)?.displayName ?? `${e.author} (left the server)`);
   return `[${refs.add(e)}] ${dayKey(new Date(e.at), ctx.config().timeZone)} #${names.channel(e.channelId)} · ${author}: ${untag(e.content, names).replace(/\s+/g, " ").slice(0, 300)}`;
 }
@@ -162,12 +166,12 @@ export function runAskTool(ctx: Ctx, refs: Refs, visible: Set<string>, profile: 
         const total = authorId || channelIds ? ctx.store.countMessages({ within: visible, authorId, channelIds }) : 0;
         return `No message matches.${total ? ` (${total} messages match the author/channel filters without the keywords: read_messages shows them.)` : ""}`;
       }
-      return found.map((e) => line(ctx, refs, e)).join("\n");
+      return found.map((e) => line(ctx, refs, e, visible)).join("\n");
     }
     case "read_messages": {
       const found = ctx.store.findMessages({ within: visible, authorId, channelIds, afterMs: dayMs(a.after, "after"), beforeMs: dayMs(a.before, "before"), order: a.order === "oldest" ? "oldest" : "newest", limit: clamp(a.limit, 40) });
       const total = ctx.store.countMessages({ within: visible, authorId, channelIds });
-      return found.length ? `${found.length} shown, ${total} in all for this author/channel:\n${found.map((e) => line(ctx, refs, e)).join("\n")}` : "No messages.";
+      return found.length ? `${found.length} shown, ${total} in all for this author/channel:\n${found.map((e) => line(ctx, refs, e, visible)).join("\n")}` : "No messages.";
     }
     case "member_profile":
       return profile(findMember(ctx, String(a.who ?? "")).id);
