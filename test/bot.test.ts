@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { inScope, parseConfig, scopeToChannels } from "../bot/config.ts";
-import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, climb, hourIn, isLadderNick, isNight, ladder, ladderNick, looksLikeLadder, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
+import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, climb, hourIn, isLadderNick, isNight, ladder, ladderNick, looksLikeLadder, occasionOn, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
+import { lunarDate } from "../bot/lunar.ts";
+import { assignMotifs, drawScarf, knit, MOTIFS, type Row, SLOT_MS } from "../bot/scarf.ts";
 import { Store } from "../bot/store.ts";
 
 const RANKS: Rank[] = [
@@ -357,4 +359,78 @@ test("nickname ladder settings are checked, and a test bot never renames anyone"
   const { config, notes } = scopeToChannels(parseConfig({ ...base, onlyChannels: ["100000000000000099"], nicknames: { enabled: true, format: "đẹp trai {n}" } }, { scope: false }));
   expect(config.nicknames.enabled).toBe(false);
   expect(notes).toContain("nicknames");
+});
+
+test("occasions: solar and lunar days, and the eve of Tết whatever the month's length", () => {
+  const days = { "12-24": "Noel", "lunar 1-1": "Tết", "lunar 1-0": "Giao thừa", "lunar 8-15": "Trung thu" };
+  expect(occasionOn("2026-12-24", days)).toBe("Noel");
+  expect(occasionOn("2026-12-23", days)).toBeNull();
+  expect(occasionOn("2027-02-06", days)).toBe("Tết");
+  expect(occasionOn("2027-02-05", days)).toBe("Giao thừa");
+  expect(occasionOn("2026-02-17", days)).toBe("Tết");
+  expect(occasionOn("2026-02-16", days)).toBe("Giao thừa");
+  expect(occasionOn("2026-09-25", days)).toBe("Trung thu");
+  expect(() => parseConfig({ guildId: "100000000000000000", occasions: { "24/12": "Noel" } })).toThrow("write days as");
+});
+
+const [ANN, BEN] = ["100000000000000001", "100000000000000002"];
+const T0 = Date.UTC(2026, 11, 24, 12); // 19:00 in Vietnam
+const clock = (at: number) => ({ hour: hourIn(new Date(at), "Asia/Ho_Chi_Minh"), night: dayKey(new Date(at - 12 * 3_600_000), "Asia/Ho_Chi_Minh") });
+const knitRows = (rows: Row[]) => rows.filter((r): r is Extract<Row, { kind: "knit" }> => r.kind === "knit");
+
+test("scarf: a row per quarter hour, a motif per stay, and gold after midnight", () => {
+  const p = knit(
+    [
+      { userId: ANN, start: T0, end: T0 + 24 * SLOT_MS },
+      { userId: BEN, start: T0 + 2 * SLOT_MS, end: T0 + 4 * SLOT_MS },
+      { userId: BEN, start: T0 + 6 * SLOT_MS, end: T0 + 7 * SLOT_MS },
+      { userId: "100000000000000003", start: T0, end: T0 + 60_000 }, // passed by: under 5 minutes
+    ],
+    T0,
+    T0 + 24 * SLOT_MS,
+    clock,
+  );
+  expect(p.lanes.map((l) => l.rows).sort((a, b) => a - b)).toEqual([3, 24]);
+  const rows = knitRows(p.rows);
+  expect(rows).toHaveLength(24);
+  const ben = p.lanes.findIndex((l) => l.userId === BEN);
+  expect(rows.slice(0, 8).map((r) => r.lanes[ben])).toEqual([null, null, 0, 1, null, null, 0, null]);
+  expect(rows.map((r) => r.lanes[1 - ben])).toEqual(rows.map((_, i) => i % 8));
+  expect(rows[2]?.people).toBe(2);
+  expect(rows.map((r) => r.night)).toEqual(rows.map((_, i) => i >= 20)); // 19:00 + 20 quarters
+});
+
+test("scarf: breaks, new nights, and firs on a festive one even before anyone joins", () => {
+  const stay = (from: number) => ({ userId: ANN, start: T0 + from * SLOT_MS, end: T0 + (from + 1) * SLOT_MS });
+  const kinds = (rows: Row[]) => rows.map((r) => r.kind).join(" ");
+  const day = 96;
+  expect(kinds(knit([stay(0), stay(3), stay(day)], T0, T0 + (day + 1) * SLOT_MS, clock).rows)).toBe("knit break knit ridge knit");
+  const festive = { festive: (night: string) => night === "2026-12-25" };
+  expect(kinds(knit([stay(0)], T0, T0 + day * SLOT_MS, clock, festive).rows)).toBe("knit festive festive festive festive");
+  expect(knit([], T0, T0 + day * SLOT_MS, clock, festive).rows).toEqual([]);
+});
+
+test("scarf: motifs are well formed, kept for good, and differ on one scarf", () => {
+  for (const m of MOTIFS) expect([m.name, m.rows.length, ...m.rows.map((r) => r.length)]).toEqual([m.name, 8, 7, 7, 7, 7, 7, 7, 7, 7]);
+  const ids = Array.from({ length: 11 }, (_, i) => String(100000000000000000n + BigInt(i) * 16n)); // all want the same one
+  const motifs = assignMotifs(ids, {});
+  expect(new Set(Object.values(motifs)).size).toBe(11);
+  const more = assignMotifs(["999999999999999999", ...ids], motifs);
+  for (const id of ids) expect(more[id]).toBe(motifs[id] as number);
+});
+
+test("scarf: draws a PNG of a sensible size, even for a week without a pause", () => {
+  const p = knit([{ userId: ANN, start: T0, end: T0 + 7 * 86_400_000 }], T0, T0 + 7 * 86_400_000, clock);
+  const image = drawScarf(p, assignMotifs([ANN], {}));
+  expect([...image.slice(1, 4)]).toEqual([80, 78, 71]);
+  const size = new DataView(image.buffer, image.byteOffset);
+  expect(size.getUint32(20)).toBeLessThan(4000);
+  expect(image.length).toBeLessThan(9_000_000);
+});
+
+test("lunar dates are Vietnam's: Tết over the years, 2007 and 2030 a day before China's, and leap months", () => {
+  for (const tet of ["2007-02-17", "2023-01-22", "2024-02-10", "2025-01-29", "2026-02-17", "2027-02-06", "2028-01-26", "2029-02-13", "2030-02-02"]) expect([tet, lunarDate(tet)]).toEqual([tet, { month: 1, day: 1, leap: false }]);
+  expect(lunarDate("2025-07-25")).toEqual({ month: 6, day: 1, leap: true });
+  expect(lunarDate("2025-08-23")).toEqual({ month: 7, day: 1, leap: false });
+  expect(lunarDate("2023-03-22")).toEqual({ month: 2, day: 1, leap: true });
 });

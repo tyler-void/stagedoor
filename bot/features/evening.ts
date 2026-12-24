@@ -6,7 +6,7 @@ import { MessageFlags, SlashCommandBuilder, type TextBasedChannel } from "discor
 import { z } from "zod";
 import { aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
-import { dayKey, hourIn, pick } from "../logic.ts";
+import { dayKey, hourIn, occasionOn, pick } from "../logic.ts";
 
 const Topic = z.object({
   kind: z.enum(["poll", "question"]),
@@ -23,6 +23,8 @@ async function makeTopic(ctx: Ctx): Promise<Topic> {
   if (aiReady(ctx)) {
     try {
       const weekday = new Intl.DateTimeFormat("en", { timeZone: c.timeZone, weekday: "long" }).format(ctx.now());
+      const today = dayKey(ctx.now(), c.timeZone);
+      const occasion = occasionOn(today, c.occasions);
       const t = await writeJson(
         ctx,
         "topic",
@@ -31,9 +33,10 @@ async function makeTopic(ctx: Ctx): Promise<Topic> {
           `Write tonight's conversation starter for the server: ${c.evening.about}.`,
           "Either a fun poll (kind \"poll\", 2 to 5 short options of at most 50 characters each) or an open question (kind \"question\", no options).",
           "Light and fun: would-you-rather, hot takes, food, games, student life, memories, silly hypotheticals. Nothing about politics, religion, or anyone's private life. At most 250 characters.",
+          "If tonight is an occasion, make it about that, and don't assume people had class or work.",
           "Don't repeat or closely echo any of the recent topics.",
         ].join("\n"),
-        `It's ${weekday} evening.\nRecent topics:\n${recent.map((r) => `- ${r}`).join("\n") || "(none yet)"}`,
+        `It's ${weekday} evening, ${today}.${occasion ? ` Tonight is ${occasion}.` : ""}\nRecent topics:\n${recent.map((r) => `- ${r}`).join("\n") || "(none yet)"}`,
       );
       const options = t.options.map((o) => o.trim()).filter(Boolean).slice(0, 5).map((o) => o.slice(0, 55));
       if (t.question.trim()) return { kind: t.kind === "poll" && options.length >= 2 ? "poll" : "question", question: t.question.trim().slice(0, 300), options };

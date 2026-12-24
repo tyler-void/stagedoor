@@ -1,5 +1,7 @@
 // mini-monster's rules, with no Discord in them, so they can be tested on their own.
 
+import { lunarDate } from "./lunar.ts";
+
 export interface Rank {
   /** Shown in messages, e.g. "🥐 Regular". */
   name: string;
@@ -91,6 +93,26 @@ export function fill(template: string, values: Record<string, string>): string {
 
 export function pick<T>(items: T[], random: () => number = Math.random): T | undefined {
   return items.length ? items[Math.floor(random() * items.length)] : undefined;
+}
+
+/**
+ * What a day is, from the settings' `occasions`: keys are "12-24" (month-day) or "lunar 8-15", and
+ * "lunar 1-0" is the eve of lunar 1-1 (a lunar year ends on the 29th or the 30th). Null on an
+ * ordinary day. Lunar days are Vietnam's (lunar.ts), and leap months hold no occasions.
+ */
+export function occasionOn(day: string, occasions: Record<string, string>): string | null {
+  const solar = day.slice(5);
+  const key = Object.keys(occasions).find((k) => k === solar || (k.startsWith("lunar ") && lunarKeys(day).includes(k)));
+  return key === undefined ? null : (occasions[key] as string);
+}
+
+function lunarKeys(day: string): string[] {
+  const key = (d: string) => {
+    const l = lunarDate(d);
+    return l.leap ? "" : `lunar ${l.month}-${l.day}`;
+  };
+  const tomorrow = new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  return [key(day), ...(key(tomorrow) === "lunar 1-1" ? ["lunar 1-0"] : [])];
 }
 
 export type Pin = number | "last";

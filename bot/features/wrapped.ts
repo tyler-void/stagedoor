@@ -7,6 +7,7 @@ import { EmbedBuilder, SlashCommandBuilder } from "discord.js";
 import { aiReady, writeText } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, hourIn } from "../logic.ts";
+import { scarfFile, weekScarf } from "./scarf.ts";
 
 interface Week {
   from: string;
@@ -182,7 +183,10 @@ export const wrapped: Feature = {
     const week = weekOf(ctx);
     if (week.members === 0) return; // a silent week gets no recap
     const comment = await commentOn(ctx, week);
-    await channel.send({ embeds: [embedOf(week, comment, false)], allowedMentions: { parse: [] } });
+    const embed = embedOf(week, comment, false);
+    const scarf = c.scarf.enabled ? weekScarf(ctx) : null;
+    if (scarf) embed.setImage("attachment://scarf.png").addFields({ name: "🧶 This week's scarf", value: scarf.text.slice(0, 1024) });
+    await channel.send({ embeds: [embed], files: scarf ? [scarfFile(scarf)] : [], allowedMentions: { parse: [] } });
     ctx.log("wrapped: posted");
   },
 };
