@@ -7,7 +7,7 @@ provenance:
   date: "2026-12-24"
 paths:
   - "bot/table.ts"
-  - "bot/tableWorker.ts"
+  - "bot/drawTable.ts"
   - "bot/features/table.ts"
 symbols:
   - "bot/table.ts#placeLabels"

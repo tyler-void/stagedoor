@@ -102,7 +102,7 @@ test("the week starts the day after Wrapped's, and has its ISO number", () => {
   expect([weekNumber("2026-12-14"), weekNumber("2026-12-21"), weekNumber("2026-12-28"), weekNumber("2027-01-04")]).toEqual([51, 52, 53, 1]);
 });
 
-test("/table: draws in a worker, with real names in the words, and reuses the picture for 10 minutes", async () => {
+test("/table: draws in a process of its own, with real names in the words, and reuses the picture for 10 minutes", async () => {
   const c = cafe({ maxPeople: 1 });
   expect(await weekTable(c.ctx)).toBeNull();
   c.store.add("ann", "2026-12-20", { voiceSeconds: 50 * H }); // last week

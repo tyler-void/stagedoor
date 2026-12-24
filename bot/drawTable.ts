@@ -1,5 +1,6 @@
-// Draws the café table away from the bot's own thread, so voice keeps being counted and replies don't
-// wait. One message in (Job), one out: { image } or { error }.
+// Draws the café table in a process of its own (`bun bot/drawTable.ts`): a Job as JSON in, a PNG out.
+// So voice keeps being counted and replies don't wait, and its memory goes when it does: in a Worker
+// the bot grew with every drawing, to 206 of its 256 MB after six (measured 2026-12-24).
 
 import { readFileSync } from "node:fs";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
@@ -52,12 +53,7 @@ export async function drawTable(job: Job): Promise<Uint8Array> {
   return png(WIDTH, HEIGHT, rgb);
 }
 
-declare const self: { onmessage: ((e: { data: Job }) => void) | null; postMessage(m: unknown): void };
-if (!Bun.isMainThread)
-  self.onmessage = async (e) => {
-    try {
-      self.postMessage({ image: await drawTable(e.data) });
-    } catch (err) {
-      self.postMessage({ error: (err as Error).message });
-    }
-  };
+if (import.meta.main) {
+  const job = (await Bun.stdin.json()) as Job;
+  await Bun.write(Bun.stdout, await drawTable(job));
+}

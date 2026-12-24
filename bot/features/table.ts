@@ -5,7 +5,7 @@ import { AttachmentBuilder, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, daysBefore, duration, fill } from "../logic.ts";
 import { type Guest, type Pair, plainName, ringsOf, type Seats, seat, seated } from "../table.ts";
-import type { Job } from "../tableWorker.ts";
+import type { Job } from "../drawTable.ts";
 
 const SEATS = "table.seats";
 const REUSE_MS = 10 * 60_000;
@@ -60,19 +60,18 @@ function setTable(ctx: Ctx): { week: string; guests: Guest[]; others: Guest[]; p
 const total = (g: Guest) => g.days.reduce((sum, d) => sum + d.seconds, 0);
 const hours = (g: Guest) => (total(g) < 3600 ? `${Math.round(total(g) / 60)}m` : `${Math.floor(total(g) / 3600)}h`);
 
-function draw(job: Job): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("../tableWorker.ts", import.meta.url));
-    const done = (finish: () => void) => {
-      clearTimeout(timer);
-      worker.terminate();
-      finish();
-    };
-    const timer = setTimeout(() => done(() => reject(new Error("drawing took too long"))), DRAW_MS);
-    worker.onmessage = (e: MessageEvent<{ image?: Uint8Array; error?: string }>) => done(() => (e.data.image ? resolve(e.data.image) : reject(new Error(e.data.error ?? "no picture"))));
-    worker.onerror = (e) => done(() => reject(new Error(e.message)));
-    worker.postMessage(job);
+async function draw(job: Job): Promise<Uint8Array> {
+  const child = Bun.spawn([process.execPath, new URL("../drawTable.ts", import.meta.url).pathname], {
+    stdin: new Blob([JSON.stringify(job)]),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {}, // it draws; it has no business with the bot's token or keys
+    timeout: DRAW_MS,
   });
+  const [image, complaint] = await Promise.all([new Response(child.stdout).bytes(), new Response(child.stderr).text()]);
+  const code = await child.exited;
+  if (code !== 0 || image.length === 0) throw new Error(child.signalCode ? `drawing was stopped (${child.signalCode})` : (complaint.trim().split("\n").findLast((l) => /error/i.test(l)) ?? `drawing failed (${code})`).slice(0, 200));
+  return image;
 }
 
 async function make(ctx: Ctx): Promise<Drawn | null> {
