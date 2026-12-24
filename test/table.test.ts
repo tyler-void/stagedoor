@@ -115,7 +115,7 @@ test("names the font can draw: accents kept, fancy letters made plain, the rest 
 });
 
 test("every letter a name may keep is in the font", () => {
-  const font = readFileSync(new URL("../bot/fonts/Geist-Medium.ttf", import.meta.url));
+  const font = readFileSync(new URL("../bot/fonts/PlaypenSans-SemiBold.ttf", import.meta.url));
   const tables = Array.from({ length: font.readUInt16BE(4) }, (_, i) => 12 + i * 16);
   const cmap = font.readUInt32BE(tables.find((t) => font.toString("latin1", t, t + 4) === "cmap")! + 8);
   const has = new Set<number>();
