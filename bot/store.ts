@@ -39,6 +39,12 @@ export interface Totals {
   lastDay: string | null;
 }
 
+/** How far back a channel's earlier questions and answers go along with a new one. */
+export const ASK_MEMORY_MS = 2 * 3_600_000;
+
+/** Only these channels: one JSON list, so its length never runs into SQLite's limit on parameters. */
+const WITHIN = "channel_id IN (SELECT value FROM json_each(?))";
+
 export class Store {
   readonly db: Database;
 
@@ -220,14 +226,20 @@ export class Store {
     this.db.query("DELETE FROM msg_rows WHERE message_id = ?1").run(messageId);
   }
 
-  /** A member's history on record: first and last message, count, the channels they write in most. */
-  authorStats(authorId: string, topChannels = 3): { first: number | null; last: number | null; count: number; channels: { channelId: string; count: number }[] } {
+  /** Every channel and thread with messages in the index. */
+  indexedChannels(): string[] {
+    return this.db.query<{ id: string }, []>("SELECT DISTINCT channel_id AS id FROM msg_fts").all().map((r) => r.id);
+  }
+
+  /** A member's history in the channels `within`: first and last message, count, the channels they write in most. */
+  authorStats(authorId: string, within: Iterable<string>, topChannels = 3): { first: number | null; last: number | null; count: number; channels: { channelId: string; count: number }[] } {
+    const rooms = JSON.stringify([...within]);
     const r = this.db
-      .query<{ first: number | null; last: number | null; n: number }, [string]>("SELECT MIN(CAST(at AS INTEGER)) AS first, MAX(CAST(at AS INTEGER)) AS last, COUNT(*) AS n FROM msg_fts WHERE author_id = ?1")
-      .get(authorId);
+      .query<{ first: number | null; last: number | null; n: number }, [string, string]>(`SELECT MIN(CAST(at AS INTEGER)) AS first, MAX(CAST(at AS INTEGER)) AS last, COUNT(*) AS n FROM msg_fts WHERE author_id = ?1 AND ${WITHIN.replace("?", "?2")}`)
+      .get(authorId, rooms);
     const channels = this.db
-      .query<{ channel_id: string; n: number }, [string, number]>("SELECT channel_id, COUNT(*) AS n FROM msg_fts WHERE author_id = ?1 GROUP BY channel_id ORDER BY n DESC LIMIT ?2")
-      .all(authorId, topChannels)
+      .query<{ channel_id: string; n: number }, [string, string, number]>(`SELECT channel_id, COUNT(*) AS n FROM msg_fts WHERE author_id = ?1 AND ${WITHIN.replace("?", "?2")} GROUP BY channel_id ORDER BY n DESC LIMIT ?3`)
+      .all(authorId, rooms, topChannels)
       .map((c) => ({ channelId: c.channel_id, count: c.n }));
     return { first: r?.first ?? null, last: r?.last ?? null, count: r?.n ?? 0, channels };
   }
@@ -254,11 +266,12 @@ export class Store {
 
   /**
    * Messages by any mix of filters: a full-text query (best matches first) or none (in time order),
-   * an author, a channel, a time range. What the barista's search tools run on.
+   * an author, a channel, a time range. What the barista's search tools run on. `within` is required:
+   * the channels whose messages may be used (visibility.ts), applied before the limit.
    */
-  findMessages(f: { query?: string | null; authorId?: string | null; channelIds?: string[] | null; afterMs?: number | null; beforeMs?: number | null; order?: "newest" | "oldest"; limit: number }): IndexEntry[] {
-    const where: string[] = [];
-    const args: (string | number)[] = [];
+  findMessages(f: { within: Iterable<string>; query?: string | null; authorId?: string | null; channelIds?: string[] | null; afterMs?: number | null; beforeMs?: number | null; order?: "newest" | "oldest"; limit: number }): IndexEntry[] {
+    const where: string[] = [WITHIN];
+    const args: (string | number)[] = [JSON.stringify([...f.within])];
     if (f.query) {
       where.push("msg_fts MATCH ?");
       args.push(f.query);
@@ -283,16 +296,16 @@ export class Store {
     args.push(Math.max(1, Math.min(f.limit, 50)));
     return this.db
       .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, (string | number)[]>(
-        `SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ?`,
+        `SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`,
       )
       .all(...args)
       .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
   }
 
   /** How many messages match the same filters (no query): "50 messages in that channel". */
-  countMessages(f: { authorId?: string | null; channelIds?: string[] | null }): number {
-    const where: string[] = [];
-    const args: string[] = [];
+  countMessages(f: { within: Iterable<string>; authorId?: string | null; channelIds?: string[] | null }): number {
+    const where: string[] = [WITHIN];
+    const args: string[] = [JSON.stringify([...f.within])];
     if (f.authorId) {
       where.push("author_id = ?");
       args.push(f.authorId);
@@ -301,17 +314,29 @@ export class Store {
       where.push(`channel_id IN (${f.channelIds.map(() => "?").join(", ")})`);
       args.push(...f.channelIds);
     }
-    return this.db.query<{ n: number }, string[]>(`SELECT COUNT(*) AS n FROM msg_fts ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`).get(...args)?.n ?? 0;
+    return this.db.query<{ n: number }, string[]>(`SELECT COUNT(*) AS n FROM msg_fts WHERE ${where.join(" AND ")}`).get(...args)?.n ?? 0;
   }
 
-  /** Indexed messages that still contain Discord tags (<@id>, <@&id>, <#id>). */
+  /** Indexed messages that still contain people's or roles' tags (<@id>, <@&id>). */
   taggedMessages(): IndexEntry[] {
     return this.db
       .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, []>(
-        "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE content LIKE '%<@%' OR content LIKE '%<#%'",
+        "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE content LIKE '%<@%'",
       )
       .all()
       .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
+  /** Once: takes every server message with a "#" in it out of the index, and lists them under `index.reread`. */
+  takeHashMessages() {
+    if (this.get("index.tagsKept") || this.get("index.reread")) return;
+    this.db.transaction(() => {
+      const rows = this.db.query<{ channelId: string; messageId: string }, []>("SELECT channel_id AS channelId, message_id AS messageId FROM msg_fts WHERE content LIKE '%#%' AND channel_id != 'valorant'").all();
+      for (const r of rows) this.unindexMessage(r.messageId);
+      // Answers from before the channel rule may hold anything; those recent enough to be replayed go.
+      this.db.query("DELETE FROM asks WHERE at >= ?1").run(Date.now() - ASK_MEMORY_MS);
+      this.set("index.reread", JSON.stringify(rows));
+    })();
   }
 
   messageCountBy(authorId: string): number {

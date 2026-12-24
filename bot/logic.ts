@@ -325,9 +325,9 @@ export function peopleIn(question: string, people: { id: string; names: (string 
 }
 
 /** Discord's <@id>, <@&id> and <#id> tags as readable names. */
-export function untag(text: string, names: { user(id: string): string; role(id: string): string; channel(id: string): string }): string {
+export function untag(text: string, names: { user(id: string): string; role(id: string): string; channel?(id: string): string }): string {
   return text
     .replace(/<@!?(\d+)>/g, (_, id: string) => `@${names.user(id)}`)
     .replace(/<@&(\d+)>/g, (_, id: string) => `@${names.role(id)}`)
-    .replace(/<#(\d+)>/g, (_, id: string) => `#${names.channel(id)}`);
+    .replace(/<#(\d+)>/g, (tag, id: string) => (names.channel ? `#${names.channel(id)}` : tag)); // without `channel`, the tag stays
 }

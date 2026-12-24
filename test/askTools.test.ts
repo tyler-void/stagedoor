@@ -4,6 +4,8 @@ import { findChannels, findMember, Refs, runAskTool } from "../bot/askTools.ts";
 import { parseConfig } from "../bot/config.ts";
 import { Store } from "../bot/store.ts";
 
+const ALL = new Set(["c1", "f1", "t1"]);
+
 /** A server with three members, a channel, and a forum with one post. */
 function fakeCtx() {
   const member = (id: string, displayName: string, username: string) => ({ id, displayName, nickname: displayName, user: { id, username, globalName: null, bot: false } });
@@ -30,9 +32,9 @@ test("members by tag or any name, accents ignored; unclear and unknown names are
 
 test("channels by part of their name; a forum brings its posts", () => {
   const { ctx } = fakeCtx();
-  expect(findChannels(ctx, "rot rank")).toEqual(["c1"]);
-  expect(findChannels(ctx, "#minecraft").sort()).toEqual(["f1", "t1"]);
-  expect(() => findChannels(ctx, "kitchen")).toThrow("No channel");
+  expect(findChannels(ctx, "rot rank", ALL)).toEqual(["c1"]);
+  expect(findChannels(ctx, "#minecraft", ALL).sort()).toEqual(["f1", "t1"]);
+  expect(() => findChannels(ctx, "kitchen", ALL)).toThrow("No channel");
 });
 
 test("read and search: filters, counts, and citation numbers that stay the same within one answer", () => {
@@ -45,7 +47,7 @@ test("read and search: filters, counts, and citation numbers that stay the same 
     e("m4", "2", "c1", "2025-02-02T10:00:00Z", "rank thôi"),
   ]);
   const refs = new Refs();
-  const run = (name: string, input: object) => runAskTool(ctx, refs, (id) => `profile ${id}`, name, input);
+  const run = (name: string, input: object) => runAskTool(ctx, refs, ALL, (id) => `profile ${id}`, name, input);
   const read = run("read_messages", { author: "cuong toi", channel: "rot rank", after: null, before: null, order: "oldest", limit: 10 });
   expect(read).toContain("2 shown, 2 in all");
   expect(read.split("\n")[1]).toBe("[1] 2025-01-31 #Rớt rank tập thể · cường tỏi 🧄: Em rớt mạng rồi");
@@ -67,7 +69,7 @@ test("Valorant matches: newest first, by part of a Riot name", () => {
   store.addMatch(m("a", "2026-12-18T10:00:00Z", "NIRAN#VN1", "Sunset", "loss"));
   store.addMatch(m("b", "2026-12-18T18:51:00Z", "NIRAN#VN1", "Haven", "win"));
   store.addMatch(m("c", "2026-12-18T19:00:00Z", "other#1", "Lotus", "win"));
-  const out = runAskTool(ctx, new Refs(), () => "", "valorant_matches", { player: "niran", after: null, limit: 5 }).split("\n");
+  const out = runAskTool(ctx, new Refs(), ALL, () => "", "valorant_matches", { player: "niran", after: null, limit: 5 }).split("\n");
   expect(out[0]).toContain("Haven");
   expect(out[0]).toStartWith("2026-12-19 01:51");
   expect(out[1]).toContain("Sunset");
