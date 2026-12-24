@@ -4,6 +4,7 @@
 import { EmbedBuilder, Events, type Message, type MessageReaction, type PartialMessageReaction } from "discord.js";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
+import { loadVisible } from "../visibility.ts";
 
 function post(message: Message, count: number, emoji: string) {
   const image = message.attachments.find((a) => a.contentType?.startsWith("image/"));
@@ -39,6 +40,9 @@ async function onReaction(ctx: Ctx, reaction: MessageReaction | PartialMessageRe
     return;
   }
   if (count < c.threshold) return;
+  // The board is no way out of a private channel: its readers must be able to read the original.
+  if (!(await loadVisible(ctx, board.id)).has(message.channelId)) return;
+  if (ctx.store.brewPost(message.id)) return; // another reaction got here meanwhile
   const sent = await board.send(post(message, count, c.emoji));
   ctx.store.setBrewPost(message.id, sent.id);
   ctx.log(`bestBrews: ${message.author.username}'s message made the board with ${count}`);
