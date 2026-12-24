@@ -204,7 +204,9 @@ test("drawing gets none of the bot's environment, and the words fit however many
   const spawn = spyOn(Bun, "spawn");
   try {
     const t = await weekTable(c.ctx, { fresh: true });
-    expect(spawn.mock.calls[0]![1]).toMatchObject({ env: {}, timeout: 30_000 });
+    const options = spawn.mock.calls[0]![1] as { env: unknown; timeout: number };
+    expect(options.env).toEqual({}); // not toMatchObject: an empty object there matches any environment
+    expect(options.timeout).toBe(30_000);
     expect(t!.text.length).toBeLessThanOrEqual(1024);
     expect(t!.text).toContain("and 36 more");
   } finally {
