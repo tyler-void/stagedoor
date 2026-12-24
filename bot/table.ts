@@ -310,11 +310,19 @@ export function cloudOf(rings: Ring[]): Box {
   return { x, y, w: Math.max(...rings.map((r) => r.x + r.r)) - x, h: Math.max(...rings.map((r) => r.y + r.r)) - y };
 }
 
-/** A name the label's font can draw: fancy letters made plain, emoji and other scripts left out. */
+/** What the label's font has, of what names use: ASCII, and the accented letters of Latin and Vietnamese. */
+export const DRAWABLE = /[ -~À-ÖØ-öø-ēĖ-īĮ-ķĹ-ľŁ-ňŊ-ōŐ-žƠơƯưẠ-ỹ]/u;
+
+/** A name the label's font can draw: fancy letters made plain, emoji and ornaments left out. A name that would lose letters gives way to the next one that doesn't. */
 export function plainName(...names: (string | null | undefined)[]): string {
+  let short: string | null = null;
   for (const name of names) {
-    const text = (name ?? "").normalize("NFKC").replace(/[^\p{Script=Latin}\p{M}\p{N}\p{P} ]/gu, "").replace(/\s+/g, " ").trim();
-    if (/[\p{L}\p{N}]/u.test(text)) return [...text.normalize("NFC")].slice(0, 16).join("").trim();
+    const whole = (name ?? "").normalize("NFKC").normalize("NFC");
+    const kept = [...whole].map((c) => (DRAWABLE.test(c) ? c : /\p{M}/u.test(c) ? "" : " ")).join("").replace(/\s+/g, " ").trim();
+    if (!/[\p{L}\p{N}]/u.test(kept)) continue;
+    const label = [...kept].slice(0, 16).join("").trim();
+    if (![...whole].some((c) => /[\p{L}\p{N}]/u.test(c) && !DRAWABLE.test(c))) return label;
+    short ??= label;
   }
-  return "?";
+  return short ?? "?";
 }

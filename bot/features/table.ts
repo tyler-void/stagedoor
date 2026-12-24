@@ -10,6 +10,8 @@ import type { Job } from "../drawTable.ts";
 const SEATS = "table.seats";
 const REUSE_MS = 10 * 60_000;
 const DRAW_MS = 30_000;
+/** How many of those without rings are named: the words must fit Wrapped's field of 1,024 characters. */
+const OTHERS = 12;
 
 interface Drawn {
   image: Uint8Array;
@@ -48,7 +50,9 @@ function setTable(ctx: Ctx): { week: string; guests: Guest[]; others: Guest[]; p
   const pairs = ctx.store.topPairs(week, 10_000);
   let before: Seats | null = null;
   try {
-    before = JSON.parse(ctx.store.get(SEATS) ?? "null");
+    const kept = JSON.parse(ctx.store.get(SEATS) ?? "null");
+    const spot = (p: unknown) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+    if (kept?.now && kept.rings && Object.values(kept.now).every(spot) && Object.values(kept.rings).every((r) => Array.isArray(r) && r.every(spot))) before = kept;
   } catch {
     // unreadable: everyone sits down anew
   }
@@ -89,7 +93,7 @@ async function make(ctx: Ctx): Promise<Drawn | null> {
   const night = (g: Guest) => Math.round((100 * g.days.reduce((sum, d) => sum + d.night, 0)) / total(g));
   const text = [
     guests.map((g) => `<@${g.id}> ${hours(g)}`).join(" · "),
-    others.length ? `Also dropped by: ${others.map((g) => `<@${g.id}>`).join(" ")}` : "",
+    others.length ? `Also dropped by: ${others.slice(0, OTHERS).map((g) => `<@${g.id}>`).join(" ")}${others.length > OTHERS ? ` and ${others.length - OTHERS} more` : ""}` : "",
     "-# A ring is an hour in voice, the last one still being drawn. Darker: after midnight. Closer cups: more time together.",
   ];
   const alt = `${title}. Coffee rings on a paper table, one per hour in voice. ${guests.map((g) => `${nameOf(g.id)}: ${hours(g)}, ${night(g)}% after midnight`).join("; ")}.${nearest ? ` Closest together: ${nameOf(nearest.a)} and ${nameOf(nearest.b)}, ${duration(nearest.seconds)}.` : ""}`;

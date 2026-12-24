@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { parseConfig } from "../bot/config.ts";
 import { table, tableFile, weekNumber, weekStart, weekTable } from "../bot/features/table.ts";
 import { wrapped } from "../bot/features/wrapped.ts";
 import { Store } from "../bot/store.ts";
-import { type Box, cloudOf, type Guest, HEIGHT, paint, placeLabels, plainName, ringsOf, seat, seated, WIDTH } from "../bot/table.ts";
+import { type Box, cloudOf, DRAWABLE, type Guest, HEIGHT, paint, placeLabels, plainName, ringsOf, seat, seated, WIDTH } from "../bot/table.ts";
 
 const H = 3600;
 const WEEK = "2026-12-21";
@@ -77,6 +78,46 @@ test("names the font can draw: accents kept, fancy letters made plain, the rest 
   expect(plainName("ミミ", "mimi_01")).toBe("mimi_01");
   expect(plainName(null, "🧋", undefined)).toBe("?");
   expect(plainName("a".repeat(40))).toHaveLength(16);
+  // Ornaments go; a name that would lose letters gives way to the username; stacked accents don't climb over the hours.
+  expect(plainName("『TEAM』Khoa", "khoa")).toBe("TEAM Khoa");
+  expect(plainName("꧁Minh꧂", "m")).toBe("Minh");
+  expect(plainName("ᴍɪɴʜ ᴀɴʜ", "minh_01")).toBe("minh_01");
+  expect(plainName("Иван I", "ivan")).toBe("ivan");
+  expect(plainName("Tú สวัสดี", "tu.99")).toBe("tu.99");
+  expect(plainName("٣٤٥ Ali", null)).toBe("Ali"); // nothing better to fall back on
+  expect(plainName("K\u0335\u0321\u0322\u0334\u035dhoa")).toBe("Khoa");
+  expect(plainName("Đặng Thị Mỹ Ưu".normalize("NFD"))).toBe("Đặng Thị Mỹ Ưu");
+});
+
+test("every letter a name may keep is in the font", () => {
+  const font = readFileSync(new URL("../bot/fonts/Geist-Medium.ttf", import.meta.url));
+  const tables = Array.from({ length: font.readUInt16BE(4) }, (_, i) => 12 + i * 16);
+  const cmap = font.readUInt32BE(tables.find((t) => font.toString("latin1", t, t + 4) === "cmap")! + 8);
+  const has = new Set<number>();
+  for (let i = 0; i < font.readUInt16BE(cmap + 2); i++) {
+    const at = cmap + font.readUInt32BE(cmap + 4 + i * 8 + 4);
+    if (font.readUInt16BE(at) !== 4) continue;
+    const n = font.readUInt16BE(at + 6) / 2;
+    for (let s = 0; s < n; s++) {
+      const [end, start, delta, range] = [14, 16 + 2 * n, 16 + 4 * n, 16 + 6 * n].map((o) => font.readUInt16BE(at + o + 2 * s)) as [number, number, number, number];
+      for (let c = start; c <= end && c < 0xffff; c++) {
+        const glyph = range === 0 ? (c + delta) & 0xffff : font.readUInt16BE(at + 16 + 6 * n + 2 * s + range + 2 * (c - start));
+        if (glyph !== 0) has.add(c);
+      }
+    }
+  }
+  const missing = Array.from({ length: 0xffff }, (_, c) => c).filter((c) => (c < 0xd800 || c > 0xdfff) && DRAWABLE.test(String.fromCharCode(c)) && !has.has(c));
+  expect(missing.map((c) => String.fromCharCode(c))).toEqual([]);
+});
+
+test("the rings are really on the paper: darker where they are, darker still after midnight", () => {
+  const light = (g: Guest | null) => {
+    const px = paint(WEEK, g ? ringsOf(g, seat(WEEK, [g], [], null)) : []);
+    return px.reduce((sum, v) => sum + v, 0) / px.length;
+  };
+  const [clean, day, night] = [light(null), light(guest("a", [12])), light(guest("a", [12, 1]))];
+  expect(day).toBeLessThan(clean - 0.5);
+  expect(night).toBeLessThan(day - 0.1);
 });
 
 /** A café on Thursday 24 December 2026, 22:00 in Vietnam. */
@@ -84,7 +125,7 @@ function cafe(over: object = {}) {
   const store = new Store(":memory:");
   const log: string[] = [];
   let now = Date.UTC(2026, 11, 24, 15);
-  const config = parseConfig({ guildId: "100000000000000000", timeZone: "Asia/Ho_Chi_Minh", voice: { enabled: true }, table: { enabled: true, title: "Bàn số 1, tuần {week}", ...over } });
+  const config = structuredClone(parseConfig({ guildId: "100000000000000000", timeZone: "Asia/Ho_Chi_Minh", voice: { enabled: true }, table: { enabled: true, title: "Bàn số 1, tuần {week}", ...over } }));
   const member = (id: string, globalName: string) => [id, { user: { id, username: id, globalName }, displayName: "đẹp trai 1" }] as const;
   const posts: any[] = [];
   const guild = { members: { cache: new Map([member("ann", "Ánh"), member("ben", "Bảo")]) }, channels: { cache: new Map([["100000000000000001", { isTextBased: () => true, send: async (m: any) => void posts.push(m) }]]) } };
@@ -99,6 +140,11 @@ test("the week starts the day after Wrapped's, and has its ISO number", () => {
   expect(weekStart(c.ctx)).toBe("2026-12-21");
   c.at(Date.UTC(2026, 11, 27, 17, 1)); // Monday
   expect(weekStart(c.ctx)).toBe("2026-12-28");
+  c.config.wrapped.weekday = 3; // Wrapped on Wednesdays: the week starts on Thursday
+  c.at(Date.UTC(2026, 11, 24, 15));
+  expect(weekStart(c.ctx)).toBe("2026-12-24");
+  c.at(Date.UTC(2026, 11, 23, 15));
+  expect(weekStart(c.ctx)).toBe("2026-12-17");
   expect([weekNumber("2026-12-14"), weekNumber("2026-12-21"), weekNumber("2026-12-28"), weekNumber("2027-01-04")]).toEqual([51, 52, 53, 1]);
 });
 
@@ -125,6 +171,45 @@ test("/table: draws in a process of its own, with real names in the words, and r
   expect(await weekTable(c.ctx)).toBe(one);
   c.at(Date.UTC(2026, 11, 24, 15, 11));
   expect((await weekTable(c.ctx))!.text).toContain("<@ann> 3h");
+}, 20_000);
+
+test("seats are remembered, moved along on the hour, and set anew when what was kept makes no sense", async () => {
+  const c = cafe();
+  c.store.add("ann", "2026-12-22", { voiceSeconds: 2 * H });
+  await table.everyMinute!(c.ctx); // 22:00
+  const kept = JSON.parse(c.store.get("table.seats")!);
+  expect(kept.week).toBe("2026-12-21");
+  expect(kept.rings.ann).toHaveLength(2);
+  c.store.add("ann", "2026-12-24", { voiceSeconds: H });
+  c.at(Date.UTC(2026, 11, 24, 15, 30));
+  await table.everyMinute!(c.ctx);
+  expect(JSON.parse(c.store.get("table.seats")!).rings.ann).toHaveLength(2); // not on the hour
+  c.at(Date.UTC(2026, 11, 24, 16));
+  await table.everyMinute!(c.ctx);
+  const later = JSON.parse(c.store.get("table.seats")!);
+  expect(later.rings.ann.slice(0, 2)).toEqual(kept.rings.ann);
+  expect(later.rings.ann).toHaveLength(3);
+  for (const odd of ["{", '{"week":"2026-12-21"}', '{"week":"2026-12-21","now":{"ann":"x"},"rings":{}}', '{"week":"2026-12-21","now":{},"rings":{"ann":[[null,1]]}}']) {
+    c.store.set("table.seats", odd);
+    await table.everyMinute!(c.ctx);
+    const now = JSON.parse(c.store.get("table.seats")!);
+    expect(now.rings.ann.flat().every(Number.isFinite)).toBe(true);
+    expect(now.now.ann.every(Number.isFinite)).toBe(true);
+  }
+});
+
+test("drawing gets none of the bot's environment, and the words fit however many came", async () => {
+  const c = cafe();
+  for (let n = 0; n < 60; n++) c.store.add(`1000000000000000${String(n).padStart(3, "0")}`, "2026-12-22", { voiceSeconds: (2 + n / 60) * H });
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    const t = await weekTable(c.ctx, { fresh: true });
+    expect(spawn.mock.calls[0]![1]).toMatchObject({ env: {}, timeout: 30_000 });
+    expect(t!.text.length).toBeLessThanOrEqual(1024);
+    expect(t!.text).toContain("and 36 more");
+  } finally {
+    spawn.mockRestore();
+  }
 }, 20_000);
 
 test("Café Wrapped carries the table; when it can't be drawn, the words still go out", async () => {
