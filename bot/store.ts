@@ -140,6 +140,11 @@ export class Store {
       .map((r) => ({ userId: r.user_id, start: r.start, ms: r.ms }));
   }
 
+  /** Everyone's time in voice since a moment, oldest first. */
+  sessionsSince(sinceMs: number): { userId: string; start: number; end: number }[] {
+    return this.db.query<{ userId: string; start: number; end: number }, [number]>("SELECT user_id AS userId, start, end FROM voice_sessions WHERE end >= ?1 ORDER BY start").all(sinceMs);
+  }
+
   /** Per member from `sinceDay` on: voice, night voice, messages; most voice first. */
   voiceBoard(sinceDay: string): { userId: string; voiceSeconds: number; nightSeconds: number; messages: number }[] {
     return this.db

@@ -47,7 +47,7 @@ calling a change done: `bun run typecheck` and `bun test`, then try it with a lo
 Deploy (until the server deploys `main` by itself):
 
 ```sh
-tar -cf - bot package.json bun.lock Dockerfile .dockerignore compose.yaml .env.example | ssh msi-server 'tar -xf - -C ~/mini-monster'
+tar -cf - bot package.json bun.lock Dockerfile .dockerignore compose.yaml | ssh msi-server 'tar -xf - -C ~/mini-monster'
 ssh msi-server 'cd ~/mini-monster && docker compose build -q && docker compose up -d && sleep 20 && docker logs --tail 5 mini-monster'
 ```
 

@@ -49,6 +49,10 @@ export interface BotConfig {
    * by renaming themselves.
    */
   nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin>; command: string };
+  /** /scarf: the week in voice as a knitted scarf, also worn by Café Wrapped. Needs voice tracking. */
+  scarf: { enabled: boolean };
+  /** Days worth knowing about: "12-24" or "lunar 1-1" to what the day is. Evening topics mention them; the scarf gets a band. */
+  occasions: Record<string, string>;
   /** daily-drip's match log, copied next to this bot by the server: Valorant in Wrapped and /ask. */
   valorant: { enabled: boolean; matchesFile: string };
   /** A small Claude model for the barista: /ask over the server's own messages, Wrapped lines, evening topics. */
@@ -92,6 +96,8 @@ const DEFAULTS: BotConfig = {
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
   nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
+  scarf: { enabled: false },
+  occasions: {},
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
   evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
@@ -207,6 +213,11 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     c.ai.index.excludeChannels.forEach((x, i) => id(`ai.index.excludeChannels[${i}]`, x));
     c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
     if (!(c.ai.index.keepDays >= 0) || !(c.ai.index.backfillPerChannel >= 0)) problems.push("ai.index.keepDays and backfillPerChannel must be 0 (no limit) or more");
+  }
+  if (!isPlain(c.occasions)) problems.push('occasions must be an object of "12-24" or "lunar 1-1" to a name');
+  else for (const [day, name] of Object.entries(c.occasions)) {
+    if (!/^(\d\d-\d\d|lunar \d{1,2}-\d{1,2})$/.test(day)) problems.push(`occasions["${day}"]: write days as "12-24" or "lunar 1-1"`);
+    if (typeof name !== "string" || !name) problems.push(`occasions["${day}"] needs a name`);
   }
   if (!/^[a-z0-9_-]{0,10}$/.test(c.commandPrefix)) problems.push("commandPrefix may only use a-z, 0-9, - and _ (at most 10)");
   c.onlyChannels.forEach((x, i) => id(`onlyChannels[${i}]`, x));

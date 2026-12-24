@@ -87,6 +87,8 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 | `greeter` | A random welcome line for each new member |
 | `order` | `/order` a drink from the café's menu, for yourself or someone else |
 | `customerOfTheDay` | Each morning, a role for one member who was around that week |
+| `scarf` | `/scarf` knits the week in voice into a picture: a row per quarter hour, a lane and a motif per member (two hours to finish one), ground yarn by how full the café is, gold after midnight. Café Wrapped wears it too. Drawn in plain TypeScript under Fair Isle's rule of two yarns a row, after the scarves people knit from data |
+| `occasions` | Days the bot knows about, solar (`12-24`) or Vietnamese lunar (`lunar 1-1`): the evening topic is about them and the scarf gets a band of firs |
 
 `bun bot/report.ts` prints recent activity per member as JSON (read-only), for deciding what to change.
 
