@@ -1,5 +1,5 @@
 import { beforeEach, expect, mock, test } from "bun:test";
-import { PermissionFlagsBits as P, PermissionsBitField } from "discord.js";
+import { DiscordAPIError, PermissionFlagsBits as P, PermissionsBitField } from "discord.js";
 import type { Store } from "../bot/store.ts";
 import { server } from "./fakeServer.ts";
 
@@ -28,11 +28,11 @@ beforeEach(() => {
 const say = (store: Store, id: string, channelId: string, content: string, authorId = "ann") => store.indexMessage({ messageId: id, channelId, authorId, author: authorId, at: 1000, content });
 
 /** Runs /ask and gives back everything that left the bot: what the model read and what was posted. */
-async function ask(s: ReturnType<typeof server>, question: string, channelId = "1") {
+async function ask(s: ReturnType<typeof server>, question: string, channelId = "1", live: string[] = []) {
   s.ctx.client = { user: { username: "bot" } };
   for (const m of s.guild.members.cache.values()) m.roles = { cache: { filter: () => ({ sort: () => ({ map: () => [] }) }) } };
   let posted = "";
-  const i: any = { user: { id: "ben", username: "ben" }, channelId, channel: null, options: { getString: () => question }, deferReply: async () => {}, reply: async () => {}, editReply: async (r: any) => void (posted = JSON.stringify(r.embeds?.[0]?.toJSON?.() ?? r)) };
+  const i: any = { user: { id: "ben", username: "ben" }, channelId, channel: { messages: { fetch: async () => new Map(live.map((content, n) => [String(n), { content, embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }])) } }, options: { getString: () => question }, deferReply: async () => {}, reply: async () => {}, editReply: async (r: any) => void (posted = JSON.stringify(r.embeds?.[0]?.toJSON?.() ?? r)) };
   await barista.command!.ask!(s.ctx, i);
   return { posted, all: [system, message, ...turns.map((t) => t.text), posted].join("\n") };
 }
@@ -73,7 +73,44 @@ test("/ask still finds Valorant matches", async () => {
 test("/ask where history can't be scrolled back doesn't quote that channel", async () => {
   const s = server();
   say(s.store, "h", "8", "said before you came");
-  expect((await ask(s, "what was said before?", "8")).all).not.toContain("before you came");
+  s.store.addAsk({ at: Date.now(), channelId: "8", userId: "ann", question: "an earlier question", answer: "an earlier answer" });
+  expect((await ask(s, "what was said before?", "8", ["live words"])).all).not.toMatch(/before you came|earlier (question|answer)|live words/);
+  // Where it can be, all three are used.
+  s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "an earlier question", answer: "an earlier answer" });
+  const open = (await ask(s, "what now?", "1", ["live words"])).all;
+  for (const used of ["an earlier question", "an earlier answer", "live words"]) expect(open).toContain(used);
+});
+
+test("/ask leaves out channels excluded since they were indexed, and counts only what it may use", async () => {
+  const s = server();
+  say(s.store, "a", "1", "budget in the chat");
+  say(s.store, "b", "2", "budget in the memes");
+  say(s.store, "c", "3", "budget of the staff");
+  expect((await ask(s, "budget?")).posted).toContain("2 messages");
+  const config = { ...s.ctx.config() };
+  config.ai = { ...config.ai, index: { ...config.ai.index, excludeChannels: ["2"] } };
+  s.ctx.config = () => config;
+  const out = await ask(s, "budget?");
+  expect(out.all).not.toContain("memes");
+  expect(out.posted).toContain("1 messages");
+});
+
+/** The bot's start, up to the point where it could be asked something. */
+const start = (s: ReturnType<typeof server>) => barista.attach!({ ...s.ctx, client: { on: () => {} } });
+
+test("old text with channel names is gone before the first question, even with the index switched off", async () => {
+  const s = server();
+  say(s.store, "a", "1", "go to #staff room for the budget");
+  s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "what is #staff room?", answer: "no idea" });
+  s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "plain question", answer: "plain answer" });
+  expect(s.ctx.config().ai.index.enabled && !s.ctx.config().ai.enabled).toBe(true); // nothing will read them again
+  start(s);
+  const out = (await ask(s, "budget?")).all;
+  expect(out).not.toContain("staff room");
+  expect(out).toContain("plain question");
+  say(s.store, "b", "1", "new #hashtag");
+  start(s); // a restart doesn't take them again
+  expect(s.store.indexedCount()).toBe(1);
 });
 
 test("messages with channel names baked in are read again with their tags; what's gone stays out", async () => {
@@ -83,11 +120,13 @@ test("messages with channel names baked in are read again with their tags; what'
   say(s.store, "c", "1", "no hash here");
   s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "#staff room?", answer: "yes" });
   const channel = s.guild.channels.cache.get("1");
+  let stalled = true;
   Object.assign(channel, {
     isTextBased: () => true,
     messages: {
       fetch: async ({ message: id }: { message: string }) => {
-        if (id === "b") throw Object.assign(new Error("Unknown Message"), { code: 10008 });
+        if (stalled) throw new DOMException("The operation was aborted.", "AbortError"); // code 20: a number, but not Discord's
+        if (id === "b") throw new DiscordAPIError({ code: 10008, message: "Unknown Message" }, 10008, 404, "GET", "", {});
         return { id, guildId: "100000000000000000", channelId: "1", system: false, author: { id: "ann", bot: false, username: "ann" }, member: { displayName: "ann" }, content: "go to <#3>", embeds: [], createdTimestamp: 5 };
       },
     },
@@ -98,7 +137,14 @@ test("messages with channel names baked in are read again with their tags; what'
   s.ctx.config = () => config;
   s.store.set("index.history", "done");
   s.store.set("index.untagged", "done");
+  start(s);
   await barista.sync!(s.ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(s.store.get("index.tagsKept")).toBeNull(); // a stall loses nothing: both are still to be read
+  expect(JSON.parse(s.store.get("index.reread")!)).toHaveLength(2);
+  stalled = false;
+  s.ctx.now = () => new Date(Date.UTC(2026, 11, 24, 12, 10));
+  await barista.everyMinute!(s.ctx);
   for (let n = 0; n < 50 && !s.store.get("index.tagsKept"); n++) await new Promise((r) => setTimeout(r, 5));
   const left = s.store.findMessages({ within: ["1"], limit: 10 }).map((m) => m.content).sort();
   expect(left).toEqual(["go to <#3>", "no hash here"]);

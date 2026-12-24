@@ -324,14 +324,14 @@ export class Store {
       .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
   }
 
-  /** Takes every server message with a "#" in it out of the index, and says which they were. */
-  takeHashMessages(): { channelId: string; messageId: string }[] {
-    return this.db.transaction(() => {
+  /** Once: takes every server message with a "#" in it out of the index, and lists them under `index.reread`. */
+  takeHashMessages() {
+    if (this.get("index.tagsKept") || this.get("index.reread")) return;
+    this.db.transaction(() => {
       const rows = this.db.query<{ channelId: string; messageId: string }, []>("SELECT channel_id AS channelId, message_id AS messageId FROM msg_fts WHERE content LIKE '%#%' AND channel_id != 'valorant'").all();
       for (const r of rows) this.unindexMessage(r.messageId);
-      this.db.exec("DELETE FROM asks"); // earlier questions and answers may name such channels too
+      this.db.exec("DELETE FROM asks WHERE question LIKE '%#%' OR answer LIKE '%#%'"); // they may name such channels too
       this.set("index.reread", JSON.stringify(rows));
-      return rows;
     })();
   }
 

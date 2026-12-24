@@ -5,7 +5,7 @@
 // read too (visibility.ts). /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
-import { type AnyThreadChannel, ChannelType, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
+import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
 import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
@@ -44,15 +44,18 @@ function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel)
 /** For the index: people and roles by name, but a channel stays a tag, since who may know its name depends on who reads the answer. */
 const indexNames = (ctx: Ctx) => ({ ...namesOf(ctx, new Set()), channel: undefined });
 
+/** Discord's own word that a message can't be had: its channel or itself is gone, or closed to the bot. */
+const isGone = (err: unknown) => err instanceof DiscordAPIError && [10003, 10008, 50001].includes(Number(err.code));
+
 /**
  * Once: messages indexed while channel tags were still turned into names may name a hidden channel in
- * their text. They leave the index at once and are read again from Discord, tags kept. What can't be
- * read again stays out. Resumable, like the history.
+ * their text. They left the index before any question could be asked (attach); here they are read again
+ * from Discord, tags kept. What's gone stays out; anything else that goes wrong (a timeout, a 500)
+ * stops it, and it carries on later from where it was.
  */
 async function rereadHashMessages(ctx: Ctx) {
   if (ctx.store.get("index.tagsKept")) return;
-  const saved = ctx.store.get("index.reread");
-  const left: { channelId: string; messageId: string }[] = saved ? JSON.parse(saved) : ctx.store.takeHashMessages();
+  const left: { channelId: string; messageId: string }[] = JSON.parse(ctx.store.get("index.reread") ?? "[]");
   const total = left.length;
   let kept = 0;
   while (left.length) {
@@ -67,8 +70,10 @@ async function rereadHashMessages(ctx: Ctx) {
         }
       }
     } catch (err) {
-      // Discord answered that it's gone or closed: it stays out. Anything else is tried again after a restart.
-      if (typeof (err as { code?: unknown }).code !== "number") throw err;
+      if (!isGone(err)) {
+        ctx.store.set("index.reread", JSON.stringify(left));
+        throw err;
+      }
     }
     left.pop();
     if (left.length % 20 === 0) ctx.store.set("index.reread", JSON.stringify(left));
@@ -76,6 +81,18 @@ async function rereadHashMessages(ctx: Ctx) {
   ctx.store.set("index.tagsKept", new Date().toISOString());
   ctx.store.set("index.reread", "[]");
   if (total) ctx.log(`index: read ${total} messages again to keep channel tags as tags; ${kept} kept`);
+}
+
+async function reread(ctx: Ctx) {
+  if (!ctx.config().ai.enabled || !ctx.config().ai.index.enabled || rereading) return;
+  rereading = true;
+  try {
+    await rereadHashMessages(ctx);
+  } catch (err) {
+    ctx.log(`index: reading messages again stopped, will go on: ${(err as Error).message}`);
+  } finally {
+    rereading = false;
+  }
 }
 
 /** Once: messages indexed before tags were turned into names, indexed again with names. */
@@ -300,7 +317,7 @@ export const barista: Feature = {
 
       // The conversation so far: this channel's last few questions and answers (2 hours). Their
       // citation numbers belonged to earlier searches, so they're taken out.
-      const earlier = ctx.store.recentAsks(i.channelId, ctx.now().getTime() - 2 * 3_600_000, 6);
+      const earlier = !here ? [] : ctx.store.recentAsks(i.channelId, ctx.now().getTime() - 2 * 3_600_000, 6);
       const turns = earlier.flatMap((a) => [
         { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
         { role: "assistant" as const, text: a.answer.replace(/\s*\[\d+\]/g, "") },
@@ -380,6 +397,8 @@ export const barista: Feature = {
   },
 
   attach(ctx) {
+    // Before the bot connects, and whatever the settings say: no question may meet the old text.
+    ctx.store.takeHashMessages();
     ctx.client.on(Events.MessageCreate, (m) => keep(ctx, m));
     ctx.client.on(Events.MessageUpdate, (_old, m) => {
       if (!m.partial) keep(ctx, m);
@@ -389,17 +408,13 @@ export const barista: Feature = {
 
   async sync(ctx) {
     if (ctx.config().ai.enabled && ctx.config().ai.index.enabled) untagIndex(ctx);
-    void (async () => {
-      if (ctx.config().ai.enabled && ctx.config().ai.index.enabled && !rereading) {
-        rereading = true;
-        await rereadHashMessages(ctx).finally(() => (rereading = false));
-      }
-      await backfill(ctx);
-    })().catch((err) => ctx.log(`index: ${(err as Error).message}`));
+    void reread(ctx);
+    void backfill(ctx).catch((err) => ctx.log(`index: ${(err as Error).message}`));
   },
 
   async everyMinute(ctx) {
     const c = ctx.config();
+    if (ctx.now().getMinutes() % 10 === 0 && !ctx.store.get("index.tagsKept")) void reread(ctx);
     // Once a day, drop what's older than keepDays.
     if (c.ai.index.enabled && c.ai.index.keepDays > 0 && ctx.now().getHours() === 4 && ctx.now().getMinutes() === 0) {
       ctx.store.forgetMessagesBefore(ctx.now().getTime() - c.ai.index.keepDays * 86_400_000);
