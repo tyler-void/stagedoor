@@ -2,6 +2,7 @@
 // voice rooms it made, the posts on the best-brews board, and a few settings of its own.
 
 import { Database } from "bun:sqlite";
+import { sameAnswer } from "./logic.ts";
 
 export interface IndexEntry {
   messageId: string;
@@ -415,15 +416,16 @@ export class Store {
     })();
   }
 
-  /** Adds a member's answer with their vote on it; false if the poll is over or full, or they already added one. */
-  addPollOption(messageId: string, text: string, userId: string, now: number, max: number): boolean {
+  /** Adds a member's answer with their vote on it, unless the poll changed while it was being read. */
+  addPollOption(messageId: string, text: string, userId: string, now: number, max: number): "added" | "duplicate" | "late" {
     return this.db.transaction(() => {
       const poll = this.poll(messageId);
-      if (!poll || poll.closed || poll.endsAt <= now || poll.options.length >= max || poll.options.some((o) => o.addedBy === userId)) return false;
+      if (!poll || poll.closed || poll.endsAt <= now || poll.options.length >= max || poll.options.some((o) => o.addedBy === userId)) return "late";
+      if (poll.options.some((o) => sameAnswer(o.text, text))) return "duplicate";
       const id = Math.max(0, ...poll.options.map((o) => o.id)) + 1;
       this.db.query("INSERT INTO poll_options (message_id, id, text, added_by) VALUES (?1, ?2, ?3, ?4)").run(messageId, id, text, userId);
       this.db.query("INSERT OR REPLACE INTO poll_votes (message_id, user_id, option_id) VALUES (?1, ?2, ?3)").run(messageId, userId, id);
-      return true;
+      return "added";
     })();
   }
 

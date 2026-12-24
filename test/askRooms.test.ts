@@ -108,6 +108,7 @@ test("old text with channel names is gone before the first question, even with t
   start(s);
   const out = (await ask(s, "budget?")).all;
   expect(out).not.toMatch(/staff room|layoffs/);
+  expect(out).not.toContain("never replayed"); // older than what goes along with a question
   expect(s.store.recentAsks("1", 0, 9).map((a) => a.question)).toContain("long ago"); // kept: it's past the memory
   say(s.store, "b", "1", "new #hashtag");
   start(s); // a restart doesn't take them again

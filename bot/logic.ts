@@ -116,18 +116,32 @@ function lunarKeys(day: string): string[] {
 }
 
 export const MAX_POLL_OPTIONS = 10;
+/** As Discord counts it: an emoji is two or more, so a whole answer always fits a button's 80. */
 export const POLL_OPTION_LENGTH = 55;
+
+/** The first `max` of a text by Discord's count, never ending in half a character. */
+export const cut = (text: string, max: number) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
 
 /** A member's poll answer, tidied to one plain line, or why it can't be one. The AI reads it after this. */
 export function cleanOption(raw: string): { ok: true; text: string } | { ok: false; why: string } {
-  // Control and invisible characters (zero-width, direction marks) can hide or reorder text; joiners stay for emoji.
-  const text = raw.normalize("NFC").replace(/[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/gu, " ").replace(/\s+/g, " ").trim();
+  // What can't be seen can hide or reorder text, or say things only the AI reads: control, format,
+  // unassigned and private characters, broken halves of characters, blank "letters", tags and extra
+  // variation selectors. The joiner stays, since emoji are built with it. Marks stack three high at most.
+  const text = raw
+    .normalize("NFC")
+    .replace(/(?!\u200D)[\p{C}\u115F\u1160\u3164\uFFA0\u{E0100}-\u{E01EF}]/gu, " ")
+    .replace(/(\p{M}{3})\p{M}+/gu, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) return { ok: false, why: "there's nothing to read in it" };
-  if ([...text].length > POLL_OPTION_LENGTH) return { ok: false, why: `it's over ${POLL_OPTION_LENGTH} characters` };
+  if (text.length > POLL_OPTION_LENGTH) return { ok: false, why: `it's over ${POLL_OPTION_LENGTH} characters` };
   if (/https?:|www\.|discord\.(gg|com)|\b[\w-]+\.(com|net|gg|vn|io|me|xyz)\b/i.test(text)) return { ok: false, why: "no links in answers" };
-  if (/<[@#:a&]|@everyone|@here/i.test(text)) return { ok: false, why: "no tags in answers" };
+  if (/<(?:[@#:\/]|a:|t:|id:)|@everyone|@here/i.test(text)) return { ok: false, why: "no tags in answers" };
   return { ok: true, text };
 }
+
+/** The same answer but for capitals. Accents count: "ma" and "má" are different words. */
+export const sameAnswer = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** "▰▰▰▱▱▱▱▱▱▱": a share of the votes, ten blocks wide. */
 export function pollBar(votes: number, total: number): string {

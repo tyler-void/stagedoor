@@ -6,7 +6,7 @@ import { MessageFlags, SlashCommandBuilder, type TextBasedChannel } from "discor
 import { z } from "zod";
 import { aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
-import { dayKey, hourIn, occasionOn, pick } from "../logic.ts";
+import { cut, dayKey, hourIn, occasionOn, pick, POLL_OPTION_LENGTH } from "../logic.ts";
 import { canAddOptions, sendPoll } from "./polls.ts";
 
 const Topic = z.object({
@@ -39,8 +39,8 @@ async function makeTopic(ctx: Ctx): Promise<Topic> {
         ].join("\n"),
         `It's ${weekday} evening, ${today}.${occasion ? ` Tonight is ${occasion}.` : ""}\nRecent topics:\n${recent.map((r) => `- ${r}`).join("\n") || "(none yet)"}`,
       );
-      const options = t.options.map((o) => o.trim()).filter(Boolean).slice(0, 5).map((o) => o.slice(0, 55));
-      if (t.question.trim()) return { kind: t.kind === "poll" && options.length >= 2 ? "poll" : "question", question: t.question.trim().slice(0, 300), options };
+      const options = t.options.map((o) => o.trim()).filter(Boolean).slice(0, 5).map((o) => cut(o, POLL_OPTION_LENGTH));
+      if (t.question.trim()) return { kind: t.kind === "poll" && options.length >= 2 ? "poll" : "question", question: cut(t.question.trim(), 300), options };
     } catch (err) {
       ctx.log(`evening: AI topic failed, using the list: ${(err as Error).message}`);
     }
