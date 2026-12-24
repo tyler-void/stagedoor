@@ -2,6 +2,7 @@
 // voice rooms it made, the posts on the best-brews board, and a few settings of its own.
 
 import { Database } from "bun:sqlite";
+import { sameAnswer } from "./logic.ts";
 
 export interface IndexEntry {
   messageId: string;
@@ -28,6 +29,15 @@ export interface ValorantMatch {
   assists: number | null;
   acs: number | null;
   rounds: number;
+}
+
+export interface Poll {
+  messageId: string;
+  channelId: string;
+  question: string;
+  endsAt: number;
+  closed: boolean;
+  options: { id: number; text: string; addedBy: string | null; votes: number }[];
 }
 
 export interface Totals {
@@ -73,6 +83,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS achievements (user_id TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, key));
       CREATE TABLE IF NOT EXISTS ai_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS topics (at INTEGER NOT NULL, text TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS polls (message_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, question TEXT NOT NULL, ends_at INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS poll_options (message_id TEXT NOT NULL, id INTEGER NOT NULL, text TEXT NOT NULL, added_by TEXT, PRIMARY KEY (message_id, id));
+      CREATE TABLE IF NOT EXISTS poll_votes (message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id INTEGER NOT NULL, PRIMARY KEY (message_id, user_id));
       CREATE TABLE IF NOT EXISTS optout (user_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS asks (at INTEGER NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS asks_channel ON asks (channel_id, at);
@@ -372,6 +385,59 @@ export class Store {
       .query<Record<string, any>, [number]>("SELECT * FROM valorant_matches WHERE at >= ?1 ORDER BY at")
       .all(sinceMs)
       .map((r) => ({ matchId: r.match_id, puuid: r.puuid, at: r.at, queue: r.queue, map: r.map, riotName: r.riot_name, agent: r.agent, result: r.result, kills: r.kills, deaths: r.deaths, assists: r.assists, acs: r.acs, rounds: r.rounds }));
+  }
+
+  // ---- the café's own polls
+
+  addPoll(p: { messageId: string; channelId: string; question: string; endsAt: number }, options: string[]) {
+    this.db.transaction(() => {
+      this.db.query("INSERT INTO polls (message_id, channel_id, question, ends_at) VALUES (?1, ?2, ?3, ?4)").run(p.messageId, p.channelId, p.question, p.endsAt);
+      options.forEach((text, n) => this.db.query("INSERT INTO poll_options (message_id, id, text) VALUES (?1, ?2, ?3)").run(p.messageId, n + 1, text));
+    })();
+  }
+
+  poll(messageId: string): Poll | null {
+    const p = this.db.query<{ channel_id: string; question: string; ends_at: number; closed: number }, [string]>("SELECT channel_id, question, ends_at, closed FROM polls WHERE message_id = ?1").get(messageId);
+    if (!p) return null;
+    const options = this.db
+      .query<{ id: number; text: string; addedBy: string | null; votes: number }, [string]>(
+        "SELECT o.id, o.text, o.added_by AS addedBy, COUNT(v.user_id) AS votes FROM poll_options o LEFT JOIN poll_votes v ON v.message_id = o.message_id AND v.option_id = o.id WHERE o.message_id = ?1 GROUP BY o.id ORDER BY o.id",
+      )
+      .all(messageId);
+    return { messageId, channelId: p.channel_id, question: p.question, endsAt: p.ends_at, closed: p.closed === 1, options };
+  }
+
+  /** One vote per member: another answer moves it, the same one takes it back. Unknown answers do nothing. */
+  votePoll(messageId: string, userId: string, optionId: number) {
+    this.db.transaction(() => {
+      if (!this.db.query("SELECT 1 FROM poll_options WHERE message_id = ?1 AND id = ?2").get(messageId, optionId)) return;
+      const same = this.db.query("DELETE FROM poll_votes WHERE message_id = ?1 AND user_id = ?2 AND option_id = ?3").run(messageId, userId, optionId).changes > 0;
+      if (!same) this.db.query("INSERT OR REPLACE INTO poll_votes (message_id, user_id, option_id) VALUES (?1, ?2, ?3)").run(messageId, userId, optionId);
+    })();
+  }
+
+  /** Adds a member's answer with their vote on it, unless the poll changed while it was being read. */
+  addPollOption(messageId: string, text: string, userId: string, now: number, max: number): "added" | "duplicate" | "late" {
+    return this.db.transaction(() => {
+      const poll = this.poll(messageId);
+      if (!poll || poll.closed || poll.endsAt <= now || poll.options.length >= max || poll.options.some((o) => o.addedBy === userId)) return "late";
+      if (poll.options.some((o) => sameAnswer(o.text, text))) return "duplicate";
+      const id = Math.max(0, ...poll.options.map((o) => o.id)) + 1;
+      this.db.query("INSERT INTO poll_options (message_id, id, text, added_by) VALUES (?1, ?2, ?3, ?4)").run(messageId, id, text, userId);
+      this.db.query("INSERT OR REPLACE INTO poll_votes (message_id, user_id, option_id) VALUES (?1, ?2, ?3)").run(messageId, userId, id);
+      return "added";
+    })();
+  }
+
+  pollsToClose(now: number): Poll[] {
+    return this.db
+      .query<{ id: string }, [number]>("SELECT message_id AS id FROM polls WHERE closed = 0 AND ends_at <= ?1")
+      .all(now)
+      .flatMap((r) => this.poll(r.id) ?? []);
+  }
+
+  closePoll(messageId: string) {
+    this.db.query("UPDATE polls SET closed = 1 WHERE message_id = ?1").run(messageId);
   }
 
   // ---- AI spend and the evening topics already used

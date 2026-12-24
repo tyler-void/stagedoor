@@ -1,4 +1,4 @@
-import type { ButtonInteraction, ChatInputCommandInteraction, Client, Guild, RESTPostAPIChatInputApplicationCommandsJSONBody } from "discord.js";
+import type { ButtonInteraction, ChatInputCommandInteraction, Client, Guild, ModalSubmitInteraction, RESTPostAPIChatInputApplicationCommandsJSONBody } from "discord.js";
 import type { BotConfig } from "./config.ts";
 import type { Store } from "./store.ts";
 
@@ -22,6 +22,8 @@ export interface Feature {
   named?(config: BotConfig, name: string): ((ctx: Ctx, i: ChatInputCommandInteraction) => Promise<void>) | undefined;
   /** Buttons whose custom ID starts with `prefix:`. */
   button?: { prefix: string; run(ctx: Ctx, i: ButtonInteraction, value: string): Promise<void> };
+  /** Forms whose custom ID starts with `prefix:`. */
+  modal?: { prefix: string; run(ctx: Ctx, i: ModalSubmitInteraction, value: string): Promise<void> };
   /** Gateway listeners, attached once. */
   attach?(ctx: Ctx): void;
   /** After connecting, and again after the settings change. */

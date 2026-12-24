@@ -40,7 +40,7 @@ export interface BotConfig {
   /** The week in review, posted once a week (weekday 0 = Sunday), with a few lines from the AI if it's on. */
   wrapped: { enabled: boolean; channelId: string; weekday: number; hour: number };
   /** A question or poll each evening to get people talking: from the AI if it's on, else from `prompts`. */
-  evening: { enabled: boolean; channelId: string; hour: number; pollHours: number; about: string; prompts: string[] };
+  evening: { enabled: boolean; channelId: string; hour: number; pollHours: number; /** Members may add answers to a poll; the AI reads each one first, so it needs `ai`. */ ownOptions: boolean; about: string; prompts: string[] };
   /**
    * The nickname ladder: once a day (at `hour`), every member's nickname becomes `format` with their
    * place on the leaderboard over `windowDays` as {n}. Never the server owner, bots or `exclude`;
@@ -100,7 +100,7 @@ const DEFAULTS: BotConfig = {
   occasions: {},
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
-  evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
+  evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, ownOptions: true, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
   ai: {
     enabled: false,
     model: "claude-haiku-5-5",

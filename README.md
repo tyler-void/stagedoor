@@ -88,6 +88,7 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 | `order` | `/order` a drink from the café's menu, for yourself or someone else |
 | `customerOfTheDay` | Each morning, a role for one member who was around that week |
 | `scarf` | `/scarf` knits the week in voice into a picture: a row per quarter hour, a lane and a motif per member (two hours to finish one), ground yarn by how full the café is, gold after midnight. Café Wrapped wears it too. Drawn in plain TypeScript under Fair Isle's rule of two yarns a row, after the scarves people knit from data |
+| `evening` | A question or poll each evening, written by the AI. Its polls are the bot's own, since Discord's can't be changed once posted: press an answer to vote, or **➕ Add your own** (one each; `ownOptions`). The AI reads an added answer before anyone sees it, and one it can't read isn't shown |
 | `occasions` | Days the bot knows about, solar (`12-24`) or Vietnamese lunar (`lunar 1-1`): the evening topic is about them and the scarf gets a band of firs |
 
 `bun bot/report.ts` prints recent activity per member as JSON (read-only), for deciding what to change.

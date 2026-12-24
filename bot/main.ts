@@ -20,13 +20,14 @@ import { cafe } from "./features/cafe.ts";
 import { evening } from "./features/evening.ts";
 import { gameRoles } from "./features/gameRoles.ts";
 import { nicknames } from "./features/nicknames.ts";
+import { polls } from "./features/polls.ts";
 import { rooms } from "./features/rooms.ts";
 import { scarf } from "./features/scarf.ts";
 import { valorant } from "./features/valorant.ts";
 import { wrapped } from "./features/wrapped.ts";
 import { Store } from "./store.ts";
 
-const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, scarf, wrapped, evening];
+const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, scarf, wrapped, evening, polls];
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
@@ -112,6 +113,9 @@ client.on(Events.InteractionCreate, async (i) => {
       const [prefix, value = ""] = i.customId.split(/:(.*)/s);
       const f = FEATURES.find((x) => x.button?.prefix === prefix);
       if (f?.button) await f.button.run(ctx, i, value);
+    } else if (i.isModalSubmit()) {
+      const [prefix, value = ""] = i.customId.split(/:(.*)/s);
+      await FEATURES.find((x) => x.modal?.prefix === prefix)?.modal?.run(ctx, i, value);
     }
   } catch (err) {
     log(`interaction ${i.isChatInputCommand() ? `/${i.commandName}` : i.id}: ${(err as Error).message}`);
