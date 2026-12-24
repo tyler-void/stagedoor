@@ -39,6 +39,9 @@ export interface Totals {
   lastDay: string | null;
 }
 
+/** How far back a channel's earlier questions and answers go along with a new one. */
+export const ASK_MEMORY_MS = 2 * 3_600_000;
+
 /** Only these channels: one JSON list, so its length never runs into SQLite's limit on parameters. */
 const WITHIN = "channel_id IN (SELECT value FROM json_each(?))";
 
@@ -330,7 +333,8 @@ export class Store {
     this.db.transaction(() => {
       const rows = this.db.query<{ channelId: string; messageId: string }, []>("SELECT channel_id AS channelId, message_id AS messageId FROM msg_fts WHERE content LIKE '%#%' AND channel_id != 'valorant'").all();
       for (const r of rows) this.unindexMessage(r.messageId);
-      this.db.exec("DELETE FROM asks WHERE question LIKE '%#%' OR answer LIKE '%#%'"); // they may name such channels too
+      // Answers from before the channel rule may hold anything; those recent enough to be replayed go.
+      this.db.query("DELETE FROM asks WHERE at >= ?1").run(Date.now() - ASK_MEMORY_MS);
       this.set("index.reread", JSON.stringify(rows));
     })();
   }
