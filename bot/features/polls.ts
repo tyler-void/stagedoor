@@ -4,8 +4,9 @@
 // read it (off, out of budget, an error), it isn't shown.
 
 import { ActionRowBuilder, ButtonBuilder, type ButtonInteraction, ButtonStyle, DiscordAPIError, EmbedBuilder, escapeMarkdown, LabelBuilder, type Message, MessageFlags, ModalBuilder, type ModalSubmitInteraction, type TextBasedChannel, TextInputBuilder, TextInputStyle } from "discord.js";
+import { AnthropicError, APIError } from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { aiReady, writeJson } from "../ai.ts";
+import { AiUnavailable, aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { cleanOption, cut, MAX_POLL_OPTIONS, POLL_OPTION_LENGTH, pollBar, sameAnswer } from "../logic.ts";
 import type { Poll } from "../store.ts";
@@ -142,8 +143,11 @@ export const polls: Feature = {
       try {
         refusal = await refusalFor(ctx, poll, text);
       } catch (err) {
-        tries.set(key, Math.max(0, (tries.get(key) ?? 1) - 1)); // not their fault
-        ctx.log(`polls: an answer couldn't be checked, so it isn't shown: ${(err as Error).message}`);
+        // Not their fault, so it costs no try, unless the AI did answer (and was paid for) but not usably.
+        const answered = err instanceof AnthropicError && !(err instanceof APIError);
+        if (!answered) tries.set(key, Math.max(0, (tries.get(key) ?? 1) - 1));
+        // Only the error's kind: its message can quote the AI's reply, which can quote the answer.
+        ctx.log(`polls: an answer couldn't be checked, so it isn't shown (${err instanceof AiUnavailable ? err.message : (err as Error).name})`);
         await i.editReply("☕ The barista couldn't read that just now, so it isn't up. Try again in a moment.");
         return;
       }

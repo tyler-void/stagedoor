@@ -127,13 +127,14 @@ export function cleanOption(raw: string): { ok: true; text: string } | { ok: fal
   // What can't be seen can hide or reorder text, or say things only the AI reads: control, format,
   // unassigned and private characters, broken halves of characters, blank "letters", tags and extra
   // variation selectors. The joiner stays, since emoji are built with it. Marks stack three high at most.
+  // England's, Scotland's and Wales' flags are spelled with such tags, so those stay whole.
   const text = raw
     .normalize("NFC")
-    .replace(/(?!\u200D)[\p{C}\u115F\u1160\u3164\uFFA0\u{E0100}-\u{E01EF}]/gu, " ")
+    .replace(/(\u{1F3F4}[\u{E0061}-\u{E007A}]{4,6}\u{E007F})|(?!\u200D)[\p{C}\u115F\u1160\u3164\uFFA0\u{E0100}-\u{E01EF}]/gu, (_, flag?: string) => flag ?? " ")
     .replace(/(\p{M}{3})\p{M}+/gu, "$1")
     .replace(/\s+/g, " ")
     .trim();
-  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) return { ok: false, why: "there's nothing to read in it" };
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}\p{RI}]/u.test(text)) return { ok: false, why: "there's nothing to read in it" };
   if (text.length > POLL_OPTION_LENGTH) return { ok: false, why: `it's over ${POLL_OPTION_LENGTH} characters` };
   if (/https?:|www\.|discord\.(gg|com)|\b[\w-]+\.(com|net|gg|vn|io|me|xyz)\b/i.test(text)) return { ok: false, why: "no links in answers" };
   if (/<(?:[@#:\/]|a:|t:|id:)|@everyone|@here/i.test(text)) return { ok: false, why: "no tags in answers" };
@@ -141,7 +142,8 @@ export function cleanOption(raw: string): { ok: true; text: string } | { ok: fal
 }
 
 /** The same answer but for capitals. Accents count: "ma" and "má" are different words. */
-export const sameAnswer = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export const sameAnswer = (a: string, b: string) => plain(a) === plain(b);
+const plain = (s: string) => s.replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase();
 
 /** "▰▰▰▱▱▱▱▱▱▱": a share of the votes, ten blocks wide. */
 export function pollBar(votes: number, total: number): string {

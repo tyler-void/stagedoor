@@ -1,6 +1,7 @@
 import { beforeEach, expect, mock, test } from "bun:test";
+import { AnthropicError } from "@anthropic-ai/sdk";
 import { DiscordAPIError } from "discord.js";
-import { cleanOption, cut, pollBar } from "../bot/logic.ts";
+import { cleanOption, cut, pollBar, sameAnswer } from "../bot/logic.ts";
 import { parseConfig } from "../bot/config.ts";
 import { Store } from "../bot/store.ts";
 
@@ -172,6 +173,9 @@ test("what can't be seen doesn't get in", () => {
   expect(cleanOption("Tiếng Việt đủ dấu: ngoằn ngoèo")).toMatchObject({ ok: true, text: "Tiếng Việt đủ dấu: ngoằn ngoèo" });
   for (const tag of ["<t:0:R>", "</topic:123>", "<id:customize>", "<a:x:1>"]) expect([tag, cleanOption(tag).ok]).toEqual([tag, false]);
   expect(cleanOption("tim <3")).toMatchObject({ ok: true });
+  for (const flag of ["🇻🇳", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "👍🏽", "1️⃣", "❤️‍🔥"]) expect(cleanOption(flag)).toEqual({ ok: true, text: flag });
+  expect(sameAnswer("ph\u200Dở", "Phở")).toBe(true);
+  expect(sameAnswer("ma", "má")).toBe(false);
 });
 
 test("one added answer each, also from a second form; and the same new answer goes up once", async () => {
@@ -189,6 +193,10 @@ test("when the AI fails it costs no try, and what was typed isn't logged", async
   const c = await cafe();
   answer = new Error("overloaded");
   for (let n = 0; n < 6; n++) expect(await c.add("ann", "secret crush")).toContain("isn't up");
+  // A reply that couldn't be used was paid for: it does cost one, and isn't quoted.
+  answer = new AnthropicError('JSON Parse error: Unexpected identifier "secret crush"');
+  for (let n = 0; n < 4; n++) expect(await c.add("dan", "secret crush")).toContain("isn't up");
+  expect(await c.add("dan", "secret crush")).toContain("enough tries");
   expect(c.log.join()).not.toContain("secret crush");
   answer = "fine";
   expect(await c.add("ann", "phở")).toContain("It's up");
@@ -200,6 +208,13 @@ test("an approved answer whose redraw fails still gets its reply, and shows at t
   expect(await c.add("ann", "phở")).toContain("It's up");
   await c.press("ben", "1");
   expect(c.board()).toContain("phở");
+});
+
+test("a vote after the end doesn't count, even before the final board is drawn", async () => {
+  const c = await cafe();
+  c.later(4 * 3_600_000);
+  expect((await c.press("ann", "1")).said[0]).toContain("closed");
+  expect(c.store.poll("m1")!.options[0]!.votes).toBe(0);
 });
 
 test("a final board that couldn't be drawn is tried again, unless the message is gone", async () => {
