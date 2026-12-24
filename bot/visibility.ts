@@ -46,8 +46,8 @@ export async function loadVisible(ctx: Ctx, hereId: string): Promise<Set<string>
   try {
     if (guild.members.cache.size < guild.memberCount) await guild.members.fetch();
   } catch (err) {
-    ctx.log(`ask: the member list didn't load, so only this channel is used: ${(err as Error).message}`);
-    return new Set([...visibleFrom(guild, hereId)].filter((id) => id === hereId));
+    ctx.log(`ask: the member list didn't load, so no messages are used: ${(err as Error).message}`);
+    return new Set();
   }
   const missing = ctx.store.indexedChannels().filter((id) => !guild.channels.cache.has(id) && !gone.has(id) && /^\d+$/.test(id));
   await Promise.all(

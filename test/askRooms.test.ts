@@ -102,12 +102,13 @@ test("old text with channel names is gone before the first question, even with t
   const s = server();
   say(s.store, "a", "1", "go to #staff room for the budget");
   s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "what is #staff room?", answer: "no idea" });
-  s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "plain question", answer: "plain answer" });
+  s.store.addAsk({ at: Date.now() - 3_600_000, channelId: "1", userId: "ann", question: "who's leaving?", answer: "in the staff room they said layoffs" });
+  s.store.addAsk({ at: 5, channelId: "1", userId: "ann", question: "long ago", answer: "never replayed" });
   expect(s.ctx.config().ai.index.enabled && !s.ctx.config().ai.enabled).toBe(true); // nothing will read them again
   start(s);
   const out = (await ask(s, "budget?")).all;
-  expect(out).not.toContain("staff room");
-  expect(out).toContain("plain question");
+  expect(out).not.toMatch(/staff room|layoffs/);
+  expect(s.store.recentAsks("1", 0, 9).map((a) => a.question)).toContain("long ago"); // kept: it's past the memory
   say(s.store, "b", "1", "new #hashtag");
   start(s); // a restart doesn't take them again
   expect(s.store.indexedCount()).toBe(1);
@@ -149,6 +150,37 @@ test("messages with channel names baked in are read again with their tags; what'
   const left = s.store.findMessages({ within: ["1"], limit: 10 }).map((m) => m.content).sort();
   expect(left).toEqual(["go to <#3>", "no hash here"]);
   expect(s.store.recentAsks("1", 0, 5)).toEqual([]);
+});
+
+test("reading messages again: one that keeps failing doesn't hold up the others, and two starts read each once", async () => {
+  const s = server();
+  for (const id of ["a", "b", "c"]) say(s.store, id, "1", `${id} #staff room`);
+  const read: string[] = [];
+  Object.assign(s.guild.channels.cache.get("1"), {
+    isTextBased: () => true,
+    messages: {
+      fetch: async ({ message: id }: { message: string }) => {
+        read.push(id);
+        await new Promise((r) => setTimeout(r, 2));
+        if (id === "c") throw new DiscordAPIError({ code: 50013, message: "Missing Permissions" }, 50013, 403, "GET", "", {});
+        return { id, guildId: "100000000000000000", channelId: "1", system: false, author: { id: "ann", bot: false, username: "ann" }, member: null, content: `${id} <#3>`, embeds: [], createdTimestamp: 5 };
+      },
+    },
+  });
+  s.guild.channels.fetch = async (id: string) => s.guild.channels.cache.get(id);
+  const config = { ...s.ctx.config(), ai: { ...s.ctx.config().ai, enabled: true } };
+  s.ctx.config = () => config;
+  s.store.set("index.history", "done");
+  s.store.set("index.untagged", "done");
+  start(s);
+  const wait = () => new Promise((r) => setTimeout(r, 40));
+  await barista.sync!(s.ctx); // stops at c
+  await wait();
+  await Promise.all([barista.sync!(s.ctx), barista.sync!(s.ctx)]);
+  await wait();
+  expect(s.store.findMessages({ within: ["1"], limit: 9 }).map((m) => m.messageId).sort()).toEqual(["a", "b"]);
+  expect(read.filter((id) => id !== "c").sort()).toEqual(["a", "b"]);
+  expect(JSON.parse(s.store.get("index.reread")!)).toEqual([{ channelId: "1", messageId: "c" }]);
 });
 
 /** Presses ☕ on a message in `channelId`, `times` at once; returns what the board (channel 2) showed. */

@@ -10,7 +10,7 @@ import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
 import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
-import type { IndexEntry } from "../store.ts";
+import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 import { loadVisible } from "../visibility.ts";
 
@@ -71,6 +71,7 @@ async function rereadHashMessages(ctx: Ctx) {
       }
     } catch (err) {
       if (!isGone(err)) {
+        left.unshift(left.pop()!); // last in line next time, so one that keeps failing doesn't hold up the rest
         ctx.store.set("index.reread", JSON.stringify(left));
         throw err;
       }
@@ -317,7 +318,7 @@ export const barista: Feature = {
 
       // The conversation so far: this channel's last few questions and answers (2 hours). Their
       // citation numbers belonged to earlier searches, so they're taken out.
-      const earlier = !here ? [] : ctx.store.recentAsks(i.channelId, ctx.now().getTime() - 2 * 3_600_000, 6);
+      const earlier = !here ? [] : ctx.store.recentAsks(i.channelId, ctx.now().getTime() - ASK_MEMORY_MS, 6);
       const turns = earlier.flatMap((a) => [
         { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
         { role: "assistant" as const, text: a.answer.replace(/\s*\[\d+\]/g, "") },

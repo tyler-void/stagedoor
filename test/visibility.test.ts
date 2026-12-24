@@ -17,6 +17,12 @@ test("in the staff room, staff messages and open ones; the asker's own rights do
   expect([...visibleFrom(guild, "3")].sort()).toEqual(["1", "2", "3", "4", "6", "7"]);
 });
 
+test("a channel nobody can see opens nothing", () => {
+  const { guild } = server();
+  guild.channels.cache.get("3").permissionsFor = () => null;
+  expect(visibleFrom(guild, "3").size).toBe(0);
+});
+
 test("a private thread's messages stay inside it, and it sees no more than its parent's readers do", () => {
   const { guild } = server();
   expect([...visibleFrom(guild, "5")].sort()).toEqual(["1", "2", "5"]);
@@ -24,12 +30,12 @@ test("a private thread's messages stay inside it, and it sees no more than its p
   expect(visibleFrom(guild, "404").size).toBe(0);
 });
 
-test("the member list is completed first; if it can't be, only the channel itself is used", async () => {
+test("the member list is completed first; if it can't be, nothing is used", async () => {
   // Only Ann is cached: without loading Ben, members only and the locked table would look fine to a room of both.
   const partly = server({ cached: ["ann", "bot"], memberCount: 3 });
   expect((await loadVisible(partly.ctx, "6")).has("7")).toBe(false);
   const broken = server({ cached: ["ann", "bot"], memberCount: 3, fetchMembers: () => Promise.reject(new Error("timed out")) });
-  expect([...(await loadVisible(broken.ctx, "6"))]).toEqual(["6"]);
+  expect((await loadVisible(broken.ctx, "6")).size).toBe(0);
   expect(broken.log[0]).toContain("timed out");
 });
 
