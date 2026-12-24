@@ -71,7 +71,7 @@ Discord sets limits that no bot gets around: nobody can change the **server owne
 
 ## Development
 
-`bun test` runs the CLI end to end against a fake Discord, and the bot's rules, store and settings on their own; `bun run typecheck`. The CLI has no runtime dependencies; the bot uses discord.js, and resvg (WebAssembly) for the table's labels in Geist and Bricolage Grotesque (`bot/fonts`, SIL Open Font License).
+`bun test` runs the CLI end to end against a fake Discord, and the bot's rules, store and settings on their own; `bun run typecheck`. The CLI has no runtime dependencies; the bot uses discord.js, and resvg (WebAssembly) for the table's labels in Playpen Sans (`bot/fonts`, SIL Open Font License).
 
 ## mini-monster, the bot
 
