@@ -164,6 +164,15 @@ export class Store {
     return this.db.query<{ userId: string; start: number; end: number }, [number]>("SELECT user_id AS userId, start, end FROM voice_sessions WHERE end >= ?1 ORDER BY start").all(sinceMs);
   }
 
+  /** Voice per member and day from `sinceDay` on, days in order. */
+  voiceDays(sinceDay: string): { userId: string; day: string; seconds: number; night: number }[] {
+    return this.db
+      .query<{ userId: string; day: string; seconds: number; night: number }, [string]>(
+        "SELECT user_id AS userId, day, voice_seconds AS seconds, night_seconds AS night FROM activity WHERE day >= ?1 AND voice_seconds > 0 ORDER BY day, user_id",
+      )
+      .all(sinceDay);
+  }
+
   /** Per member from `sinceDay` on: voice, night voice, messages; most voice first. */
   voiceBoard(sinceDay: string): { userId: string; voiceSeconds: number; nightSeconds: number; messages: number }[] {
     return this.db

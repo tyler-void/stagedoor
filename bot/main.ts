@@ -23,11 +23,12 @@ import { nicknames } from "./features/nicknames.ts";
 import { polls } from "./features/polls.ts";
 import { rooms } from "./features/rooms.ts";
 import { scarf } from "./features/scarf.ts";
+import { table } from "./features/table.ts";
 import { valorant } from "./features/valorant.ts";
 import { wrapped } from "./features/wrapped.ts";
 import { Store } from "./store.ts";
 
-const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, scarf, wrapped, evening, polls];
+const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, table, scarf, wrapped, evening, polls];
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 

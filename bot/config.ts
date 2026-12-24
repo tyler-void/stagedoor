@@ -49,7 +49,9 @@ export interface BotConfig {
    * by renaming themselves.
    */
   nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin>; command: string };
-  /** /scarf: the week in voice as a knitted scarf, also worn by Café Wrapped. Needs voice tracking. */
+  /** /table: the week in voice as coffee rings on one table, and Café Wrapped's picture when it's on. {week} in `title` is the week's number. Needs voice tracking. */
+  table: { enabled: boolean; maxPeople: number; title: string };
+  /** /scarf: the week in voice as a knitted scarf; Café Wrapped's picture when there's no table. Needs voice tracking. */
   scarf: { enabled: boolean };
   /** Days worth knowing about: "12-24" or "lunar 1-1" to what the day is. Evening topics mention them; the scarf gets a band. */
   occasions: Record<string, string>;
@@ -96,6 +98,7 @@ const DEFAULTS: BotConfig = {
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
   nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
+  table: { enabled: false, maxPeople: 12, title: "Table 1, week {week}" },
   scarf: { enabled: false },
   occasions: {},
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
@@ -214,6 +217,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
     if (!(c.ai.index.keepDays >= 0) || !(c.ai.index.backfillPerChannel >= 0)) problems.push("ai.index.keepDays and backfillPerChannel must be 0 (no limit) or more");
   }
+  if (c.table.enabled && !(Number.isInteger(c.table.maxPeople) && c.table.maxPeople >= 1 && c.table.maxPeople <= 12)) problems.push("table.maxPeople must be 1 to 12");
   if (!isPlain(c.occasions)) problems.push('occasions must be an object of "12-24" or "lunar 1-1" to a name');
   else for (const [day, name] of Object.entries(c.occasions)) {
     if (!/^(\d\d-\d\d|lunar \d{1,2}-\d{1,2})$/.test(day)) problems.push(`occasions["${day}"]: write days as "12-24" or "lunar 1-1"`);

@@ -71,7 +71,7 @@ Discord sets limits that no bot gets around: nobody can change the **server owne
 
 ## Development
 
-`bun test` runs the CLI end to end against a fake Discord, and the bot's rules, store and settings on their own; `bun run typecheck`. The CLI has no runtime dependencies; the bot uses discord.js.
+`bun test` runs the CLI end to end against a fake Discord, and the bot's rules, store and settings on their own; `bun run typecheck`. The CLI has no runtime dependencies; the bot uses discord.js, and resvg (WebAssembly) for the table's labels in Geist and Bricolage Grotesque (`bot/fonts`, SIL Open Font License).
 
 ## mini-monster, the bot
 
@@ -87,6 +87,7 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 | `greeter` | A random welcome line for each new member |
 | `order` | `/order` a drink from the café's menu, for yourself or someone else |
 | `customerOfTheDay` | Each morning, a role for one member who was around that week |
+| `table` | `/table`: one café table a week, and everyone leaves coffee rings on it: one per hour in voice, darker after midnight, cups closer the more time people spent together. Rings never move once made. Café Wrapped carries the finished table (the scarf, where there's no table). Drawn in a worker; the dark edge imitates the coffee-ring effect (Deegan et al., Nature 389, 827, 1997) |
 | `scarf` | `/scarf` knits the week in voice into a picture: a row per quarter hour, a lane and a motif per member (two hours to finish one), ground yarn by how full the café is, gold after midnight. Café Wrapped wears it too. Drawn in plain TypeScript under Fair Isle's rule of two yarns a row, after the scarves people knit from data |
 | `evening` | A question or poll each evening, written by the AI. Its polls are the bot's own, since Discord's can't be changed once posted: press an answer to vote, or **➕ Add your own** (one each; `ownOptions`). The AI reads an added answer before anyone sees it, and one it can't read isn't shown |
 | `occasions` | Days the bot knows about, solar (`12-24`) or Vietnamese lunar (`lunar 1-1`): the evening topic is about them and the scarf gets a band of firs |

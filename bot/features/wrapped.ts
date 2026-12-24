@@ -8,6 +8,7 @@ import { aiReady, writeText } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, hourIn } from "../logic.ts";
 import { scarfFile, weekScarf } from "./scarf.ts";
+import { tableFile, weekTable } from "./table.ts";
 
 interface Week {
   from: string;
@@ -184,9 +185,12 @@ export const wrapped: Feature = {
     if (week.members === 0) return; // a silent week gets no recap
     const comment = await commentOn(ctx, week);
     const embed = embedOf(week, comment, false);
-    const scarf = c.scarf.enabled ? weekScarf(ctx) : null;
+    // The picture: the week's table, or the scarf where there's no table. Without one, the words go out as they are.
+    const table = c.table.enabled ? await weekTable(ctx, { fresh: true }).catch((err) => void ctx.log(`wrapped: no table: ${(err as Error).message}`)) : null;
+    if (table) embed.setImage("attachment://table.png").addFields({ name: "☕ This week's table", value: table.text.slice(0, 1024) });
+    const scarf = !c.table.enabled && c.scarf.enabled ? weekScarf(ctx) : null;
     if (scarf) embed.setImage("attachment://scarf.png").addFields({ name: "🧶 This week's scarf", value: scarf.text.slice(0, 1024) });
-    await channel.send({ embeds: [embed], files: scarf ? [scarfFile(scarf)] : [], allowedMentions: { parse: [] } });
+    await channel.send({ embeds: [embed], files: table ? [tableFile(table)] : scarf ? [scarfFile(scarf)] : [], allowedMentions: { parse: [] } });
     ctx.log("wrapped: posted");
   },
 };
