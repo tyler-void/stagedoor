@@ -1,7 +1,8 @@
 // The barista remembers: the server's messages are kept in a local full-text index (on this server
 // only, never sent anywhere by themselves), and /ask finds the snippets that best match a question
 // and has a small Claude model answer from them, citing its sources. Only the question and those
-// snippets are sent to the model. /forget-me deletes a member's messages from the index and stops
+// snippets are sent to the model, and only from channels that everyone who can read the answer can
+// read too (visibility.ts). /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
 import { type AnyThreadChannel, ChannelType, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
@@ -11,6 +12,7 @@ import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import type { IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
+import { loadVisible } from "../visibility.ts";
 
 const asked = new Map<string, number[]>();
 let backfilling = false;
@@ -167,7 +169,7 @@ function selfKnowledge(ctx: Ctx): string {
 }
 
 /** One member, as the bot knows them: names, roles, tenure, activity, badges, voice company. */
-function profileOf(ctx: Ctx, userId: string, isAsker: boolean): string {
+function profileOf(ctx: Ctx, userId: string, isAsker: boolean, visible: Set<string>): string {
   const c = ctx.config();
   const guild = ctx.guild();
   const m = guild.members.cache.get(userId);
@@ -184,14 +186,14 @@ function profileOf(ctx: Ctx, userId: string, isAsker: boolean): string {
     .slice(0, 3)
     .map((p) => `${guild.members.cache.get(p.userId)?.displayName ?? "someone"} (${duration(p.seconds)})`);
   const streak = ctx.store.checkin(userId).streak;
-  const history = ctx.store.authorStats(userId);
+  const history = ctx.store.authorStats(userId, visible);
   const day = (ms: number | null) => (ms ? dayKey(new Date(ms), c.timeZone) : "?");
   const favourite = history.channels.map((ch) => `#${guild.channels.cache.get(ch.channelId)?.name ?? "an old channel"} (${ch.count})`);
   return [
     `- <@${userId}> "${m.displayName}"${isAsker ? " (the person asking)" : ""}: also known as ${names.join(", ")}.`,
     `  Roles: ${roles.join(", ") || "none"}. In the server since ${m.joinedAt ? dayKey(m.joinedAt, c.timeZone) : "?"}.${rank ? ` Café rank: ${rank.name}.` : ""}`,
     history.count
-      ? `  Over the server's whole history: ${history.count} messages, first ${day(history.first)}, latest ${day(history.last)}; writes most in ${favourite.join(", ")}.`
+      ? `  Over the history you can use here: ${history.count} messages, first ${day(history.first)}, latest ${day(history.last)}; writes most in ${favourite.join(", ")}.`
       : "  No messages on record.",
     `  This week: ${duration(week.voiceSeconds)} in voice, ${week.messages} messages. Voice since counting began: ${duration(all.voiceSeconds)}.`,
     `  Badges: ${badges.join(", ") || "none yet"}.${streak > 1 ? ` Check-in streak: ${streak}.` : ""}${company.length ? ` Most voice time with: ${company.join(", ")}.` : ""}`,
@@ -249,6 +251,12 @@ export const barista: Feature = {
       const plainQuestion = untag(question, names);
       const asker = guild.members.cache.get(i.user.id);
       const refs = new Refs();
+      // Worked out once per question. Channels excluded since they were indexed don't count either.
+      const visible = new Set([...(await loadVisible(ctx, i.channelId))].filter((id) => {
+        const channel = guild.channels.cache.get(id);
+        return channel !== undefined && channelAllowed(ctx, channel);
+      }));
+      const profile = (id: string) => profileOf(ctx, id, id === i.user.id, visible);
 
       // The conversation so far: this channel's last few questions and answers (2 hours). Their
       // citation numbers belonged to earlier searches, so they're taken out.
@@ -262,11 +270,11 @@ export const barista: Feature = {
       const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
       const fromTurns = [...new Set(earlier.flatMap((a) => [...a.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)))].reverse();
       const subjects = [...new Set([...peopleIn(question, people), ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
-      const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map((id) => profileOf(ctx, id, id === i.user.id));
+      const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map(profile);
 
       // A head start: a first keyword search, and the channel's latest messages.
       const query = searchQuery(plainQuestion);
-      const first = query ? ctx.store.findMessages({ query, limit: 10 }).map((e) => line(ctx, refs, e)) : [];
+      const first = query ? ctx.store.findMessages({ within: visible, query, limit: 10 }).map((e) => line(ctx, refs, e)) : [];
       const live = i.channel && "messages" in i.channel ? await i.channel.messages.fetch({ limit: 15 }).catch(() => null) : null;
       const recent = live
         ? [...live.values()]
@@ -295,7 +303,7 @@ export const barista: Feature = {
             `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
           ].join("\n\n"),
           ASK_TOOLS,
-          async (name, input) => runAskTool(ctx, refs, (id) => profileOf(ctx, id, id === i.user.id), name, input),
+          async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
           4,
         );
         ctx.store.addAsk({ at: ctx.now().getTime(), channelId: i.channelId, userId: i.user.id, question: plainQuestion, answer });
@@ -310,7 +318,7 @@ export const barista: Feature = {
               .setColor(0x8b5a2b)
               .setAuthor({ name: `☕ ${plainQuestion.slice(0, 200)}` })
               .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# Sources: ${sources.join(" · ")}` : ""}`)
-              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${ctx.store.indexedCount()} messages` }),
+              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${ctx.store.countMessages({ within: visible })} messages` }),
           ],
           allowedMentions: { parse: [] },
         });

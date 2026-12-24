@@ -244,10 +244,11 @@ test("store: batched history, edits replace without a scan, deletes, a member's 
   expect(s.indexedCount()).toBe(4);
   expect(s.searchMessages('"unrated"', 5).map((m) => m.messageId)).toEqual(["2"]);
   expect(s.searchMessages('"rank"', 5)).toEqual([]);
-  expect(s.authorStats("kheng")).toEqual({ first: 1000, last: 3000, count: 3, channels: [{ channelId: "general", count: 2 }, { channelId: "memes", count: 1 }] });
+  expect(s.authorStats("kheng", ["general", "memes"])).toEqual({ first: 1000, last: 3000, count: 3, channels: [{ channelId: "general", count: 2 }, { channelId: "memes", count: 1 }] });
   s.unindexMessage("3");
   s.unindexMessage("nope");
-  expect(s.authorStats("kheng").count).toBe(2);
+  expect(s.authorStats("kheng", ["general", "memes"]).count).toBe(2);
+  expect(s.authorStats("kheng", []).count).toBe(0);
   s.setOptOut("kheng", true);
   s.indexMessage(e("5", "sam", "general", 5000, "still works after an opt-out")); // the lookup table stays consistent
   expect(s.indexedCount()).toBe(2);
