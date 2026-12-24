@@ -7,6 +7,7 @@ import { z } from "zod";
 import { aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, hourIn, occasionOn, pick } from "../logic.ts";
+import { canAddOptions, sendPoll } from "./polls.ts";
 
 const Topic = z.object({
   kind: z.enum(["poll", "question"]),
@@ -51,7 +52,9 @@ async function makeTopic(ctx: Ctx): Promise<Topic> {
 async function serve(ctx: Ctx, channel: TextBasedChannel & { send: Function }) {
   const t = await makeTopic(ctx);
   ctx.store.addTopic(t.question, ctx.now().getTime());
-  if (t.kind === "poll") {
+  if (t.kind === "poll" && canAddOptions(ctx)) {
+    await sendPoll(ctx, channel, "🗣️ **Tonight at the café:**", t.question, t.options, ctx.config().evening.pollHours);
+  } else if (t.kind === "poll") {
     await channel.send({
       content: "🗣️ **Tonight at the café:**",
       poll: { question: { text: t.question }, answers: t.options.map((text) => ({ text })), duration: ctx.config().evening.pollHours, allowMultiselect: false },

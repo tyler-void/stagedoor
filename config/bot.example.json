@@ -146,6 +146,7 @@
     "channelId": "100000000000000021",
     "hour": 20,
     "pollHours": 4,
+    "ownOptions": true,
     "about": "FPT Café, a Discord server for a group of Vietnamese friends (an FPT University crowd) who mostly hang out and chat in voice, and play a lot of Valorant together",
     "prompts": [
       "Trà sữa hay cà phê sữa đá? Defend your answer 🧋☕",

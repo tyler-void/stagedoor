@@ -115,6 +115,26 @@ function lunarKeys(day: string): string[] {
   return [key(day), ...(key(tomorrow) === "lunar 1-1" ? ["lunar 1-0"] : [])];
 }
 
+export const MAX_POLL_OPTIONS = 10;
+export const POLL_OPTION_LENGTH = 55;
+
+/** A member's poll answer, tidied to one plain line, or why it can't be one. The AI reads it after this. */
+export function cleanOption(raw: string): { ok: true; text: string } | { ok: false; why: string } {
+  // Control and invisible characters (zero-width, direction marks) can hide or reorder text; joiners stay for emoji.
+  const text = raw.normalize("NFC").replace(/[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) return { ok: false, why: "there's nothing to read in it" };
+  if ([...text].length > POLL_OPTION_LENGTH) return { ok: false, why: `it's over ${POLL_OPTION_LENGTH} characters` };
+  if (/https?:|www\.|discord\.(gg|com)|\b[\w-]+\.(com|net|gg|vn|io|me|xyz)\b/i.test(text)) return { ok: false, why: "no links in answers" };
+  if (/<[@#:a&]|@everyone|@here/i.test(text)) return { ok: false, why: "no tags in answers" };
+  return { ok: true, text };
+}
+
+/** "▰▰▰▱▱▱▱▱▱▱": a share of the votes, ten blocks wide. */
+export function pollBar(votes: number, total: number): string {
+  const full = total ? Math.round((10 * votes) / total) : 0;
+  return "▰".repeat(full) + "▱".repeat(10 - full);
+}
+
 export type Pin = number | "last";
 
 /**
