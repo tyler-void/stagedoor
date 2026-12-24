@@ -1,0 +1,131 @@
+import { beforeEach, expect, mock, test } from "bun:test";
+import { PermissionFlagsBits as P, PermissionsBitField } from "discord.js";
+import type { Store } from "../bot/store.ts";
+import { server } from "./fakeServer.ts";
+
+// The real /ask and best-brews handlers, with only the model and the network replaced. Channel 1 is
+// open, 3 is the staff room, 5 a private thread in channel 1.
+let turns: { role: string; text: string }[] = [];
+let message = "";
+let system = "";
+let call: (run: (name: string, input: unknown) => Promise<string>) => Promise<string> = async () => "fine";
+const real = await import("../bot/ai.ts");
+mock.module("../bot/ai.ts", () => ({
+  ...real,
+  aiReady: () => true,
+  writeWithTools: async (_ctx: unknown, _what: string, sys: string, t: typeof turns, msg: string, _tools: unknown, run: (name: string, input: unknown) => Promise<string>) => {
+    [system, turns, message] = [sys, t, msg];
+    return { text: await call(run), calls: 0 };
+  },
+}));
+const { barista } = await import("../bot/features/barista.ts");
+const { bestBrews } = await import("../bot/features/bestBrews.ts");
+
+beforeEach(() => {
+  call = async () => "fine";
+});
+
+const say = (store: Store, id: string, channelId: string, content: string, authorId = "ann") => store.indexMessage({ messageId: id, channelId, authorId, author: authorId, at: 1000, content });
+
+/** Runs /ask and gives back everything that left the bot: what the model read and what was posted. */
+async function ask(s: ReturnType<typeof server>, question: string, channelId = "1") {
+  s.ctx.client = { user: { username: "bot" } };
+  for (const m of s.guild.members.cache.values()) m.roles = { cache: { filter: () => ({ sort: () => ({ map: () => [] }) }) } };
+  let posted = "";
+  const i: any = { user: { id: "ben", username: "ben" }, channelId, channel: null, options: { getString: () => question }, deferReply: async () => {}, reply: async () => {}, editReply: async (r: any) => void (posted = JSON.stringify(r.embeds?.[0]?.toJSON?.() ?? r)) };
+  await barista.command!.ask!(s.ctx, i);
+  return { posted, all: [system, message, ...turns.map((t) => t.text), posted].join("\n") };
+}
+
+test("/ask: a hidden channel's messages, name, counts and existence reach neither the model nor the reply", async () => {
+  const s = server();
+  for (let n = 0; n < 12; n++) say(s.store, `s${n}`, "3", "budget budget layoffs");
+  say(s.store, "p", "5", "budget for the party");
+  say(s.store, "o", "1", "budget talk goes to <#3>, not here");
+  s.store.add("ann", "2026-12-24", { messages: 4321 }, "ann");
+  call = async (run) => [await run("search_messages", { keywords: "budget", author: null, channel: null, after: null, before: null, limit: 25 }), await run("member_profile", { who: "ann" })].join("\n");
+  const out = await ask(s, "what is ann's budget in <#3>?");
+  expect(out.all).toContain("budget talk goes to #unknown-channel, not here");
+  expect(out.all).toContain("1 messages, first");
+  expect(out.posted).toContain("in #unknown-channel?");
+  expect(out.all).not.toMatch(/staff|layoffs|party|4321/);
+  // The next question brings the earlier ones along: still nothing.
+  expect((await ask(s, "and <#404>?")).all).not.toMatch(/staff|layoffs/);
+  expect(message).toContain("and #unknown-channel?"); // made up or hidden: the same words
+});
+
+test("/ask inside the staff room may use the staff room, by name", async () => {
+  const s = server();
+  say(s.store, "s", "3", "budget layoffs, see <#3>");
+  const out = await ask(s, "budget?", "3");
+  expect(out.all).toContain("budget layoffs, see #staff room");
+});
+
+test("/ask still finds Valorant matches", async () => {
+  const s = server();
+  s.ctx.config().valorant.enabled = true;
+  const config = { ...s.ctx.config(), valorant: { enabled: true, matchesFile: "" } };
+  s.ctx.config = () => config;
+  say(s.store, "match:1", "valorant", "NIRAN won on Haven as Jett");
+  expect((await ask(s, "who won on haven?")).all).toContain("NIRAN won on Haven");
+});
+
+test("/ask where history can't be scrolled back doesn't quote that channel", async () => {
+  const s = server();
+  say(s.store, "h", "8", "said before you came");
+  expect((await ask(s, "what was said before?", "8")).all).not.toContain("before you came");
+});
+
+test("messages with channel names baked in are read again with their tags; what's gone stays out", async () => {
+  const s = server();
+  say(s.store, "a", "1", "go to #staff room");
+  say(s.store, "b", "1", "deleted since, #staff room");
+  say(s.store, "c", "1", "no hash here");
+  s.store.addAsk({ at: Date.now(), channelId: "1", userId: "ann", question: "#staff room?", answer: "yes" });
+  const channel = s.guild.channels.cache.get("1");
+  Object.assign(channel, {
+    isTextBased: () => true,
+    messages: {
+      fetch: async ({ message: id }: { message: string }) => {
+        if (id === "b") throw Object.assign(new Error("Unknown Message"), { code: 10008 });
+        return { id, guildId: "100000000000000000", channelId: "1", system: false, author: { id: "ann", bot: false, username: "ann" }, member: { displayName: "ann" }, content: "go to <#3>", embeds: [], createdTimestamp: 5 };
+      },
+    },
+  });
+  const inner = s.guild.channels.fetch;
+  s.guild.channels.fetch = async (id: string) => s.guild.channels.cache.get(id) ?? inner(id);
+  const config = { ...s.ctx.config(), ai: { ...s.ctx.config().ai, enabled: true } };
+  s.ctx.config = () => config;
+  s.store.set("index.history", "done");
+  s.store.set("index.untagged", "done");
+  await barista.sync!(s.ctx);
+  for (let n = 0; n < 50 && !s.store.get("index.tagsKept"); n++) await new Promise((r) => setTimeout(r, 5));
+  const left = s.store.findMessages({ within: ["1"], limit: 10 }).map((m) => m.content).sort();
+  expect(left).toEqual(["go to <#3>", "no hash here"]);
+  expect(s.store.recentAsks("1", 0, 5)).toEqual([]);
+});
+
+/** Presses ☕ on a message in `channelId`, `times` at once; returns what the board (channel 2) showed. */
+async function brew(s: ReturnType<typeof server>, channelId: string, content: string, times = 1) {
+  const shown: string[] = [];
+  const board = s.guild.channels.cache.get("2");
+  Object.assign(board, { isTextBased: () => true, send: async (m: any) => (await new Promise((r) => setTimeout(r, 5)), shown.push(m.embeds[0].toJSON().description), { id: "copy" }), messages: { fetch: async () => ({ edit: async (m: any) => void shown.push(m.embeds[0].toJSON().description) }) } });
+  const config = { ...s.ctx.config(), guildId: "g", bestBrews: { enabled: true, channelId: "2", emoji: "☕", threshold: 1 } };
+  s.ctx.config = () => config;
+  const on: Record<string, (r: any) => Promise<void>> = {};
+  bestBrews.attach!({ ...s.ctx, client: { on: (name: string, f: never) => void (on[name] = f) } } as never);
+  const reaction = { emoji: { name: "☕" }, count: 1, message: { id: "m", guildId: "g", channelId, channel: { parentId: null }, author: { bot: false, username: "ann", displayAvatarURL: () => "https://x.y/z.png" }, member: null, content, url: "https://x.y", createdAt: new Date(0), attachments: { find: () => undefined } } };
+  await Promise.all(Array.from({ length: times }, () => on.messageReactionAdd!(reaction)));
+  return shown.join("\n");
+}
+
+test("best brews: nothing from a private channel, neither copied nor refreshed after its channel closed; one post per message", async () => {
+  expect(await brew(server(), "3", "staff secret")).toBe("");
+  expect((await brew(server(), "1", "hello", 3)).match(/hello/g)).toHaveLength(1);
+  const s = server();
+  await brew(s, "1", "hello");
+  expect(await brew(s, "1", "hello again")).toContain("hello again");
+  const chat = s.guild.channels.cache.get("1");
+  chat.permissionsFor = (who: { id: string }) => new PermissionsBitField(who.id === "ann" ? [P.ViewChannel, P.ReadMessageHistory] : []);
+  expect(await brew(s, "1", "secret now")).toBe("");
+});

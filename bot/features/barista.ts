@@ -16,6 +16,7 @@ import { loadVisible } from "../visibility.ts";
 
 const asked = new Map<string, number[]>();
 let backfilling = false;
+let rereading = false;
 
 /** The words of a message, its embeds included (daily-drip's posts are mostly embeds). */
 function textOf(m: Message): string {
@@ -40,14 +41,51 @@ function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel)
   return !nsfw(channel) && !nsfw(parent);
 }
 
+/** For the index: people and roles by name, but a channel stays a tag, since who may know its name depends on who reads the answer. */
+const indexNames = (ctx: Ctx) => ({ ...namesOf(ctx, new Set()), channel: undefined });
+
+/**
+ * Once: messages indexed while channel tags were still turned into names may name a hidden channel in
+ * their text. They leave the index at once and are read again from Discord, tags kept. What can't be
+ * read again stays out. Resumable, like the history.
+ */
+async function rereadHashMessages(ctx: Ctx) {
+  if (ctx.store.get("index.tagsKept")) return;
+  const saved = ctx.store.get("index.reread");
+  const left: { channelId: string; messageId: string }[] = saved ? JSON.parse(saved) : ctx.store.takeHashMessages();
+  const total = left.length;
+  let kept = 0;
+  while (left.length) {
+    const { channelId, messageId } = left[left.length - 1]!;
+    try {
+      const channel = await ctx.guild().channels.fetch(channelId);
+      if (channel?.isTextBased() && channelAllowed(ctx, channel)) {
+        const entry = entryOf(ctx, await channel.messages.fetch({ message: messageId, cache: false }));
+        if (entry) {
+          ctx.store.indexMessage(entry);
+          kept++;
+        }
+      }
+    } catch (err) {
+      // Discord answered that it's gone or closed: it stays out. Anything else is tried again after a restart.
+      if (typeof (err as { code?: unknown }).code !== "number") throw err;
+    }
+    left.pop();
+    if (left.length % 20 === 0) ctx.store.set("index.reread", JSON.stringify(left));
+  }
+  ctx.store.set("index.tagsKept", new Date().toISOString());
+  ctx.store.set("index.reread", "[]");
+  if (total) ctx.log(`index: read ${total} messages again to keep channel tags as tags; ${kept} kept`);
+}
+
 /** Once: messages indexed before tags were turned into names, indexed again with names. */
 function untagIndex(ctx: Ctx) {
   if (ctx.store.get("index.untagged")) return;
-  const names = namesOf(ctx);
+  const names = indexNames(ctx);
   const tagged = ctx.store.taggedMessages();
   ctx.store.indexMany(tagged.map((e) => ({ ...e, content: untag(e.content, names) })));
   ctx.store.set("index.untagged", new Date().toISOString());
-  if (tagged.length) ctx.log(`index: ${tagged.length} messages now name the people and channels they tag`);
+  if (tagged.length) ctx.log(`index: ${tagged.length} messages now name the people they tag`);
 }
 
 function entryOf(ctx: Ctx, m: Message): IndexEntry | null {
@@ -55,8 +93,8 @@ function entryOf(ctx: Ctx, m: Message): IndexEntry | null {
   if (m.guildId !== c.guildId || m.system) return null;
   if (m.author.bot && !c.ai.index.includeBots.includes(m.author.id)) return null;
   if (ctx.store.isOptedOut(m.author.id)) return null;
-  // Tags become names, so a search for a nickname also finds the messages that mention them.
-  const content = untag(textOf(m), namesOf(ctx));
+  // People's tags become names, so a search for a nickname also finds the messages that mention them.
+  const content = untag(textOf(m), indexNames(ctx));
   if (content.length < 3) return null;
   return { messageId: m.id, channelId: m.channelId, authorId: m.author.id, author: m.member?.displayName ?? m.author.globalName ?? m.author.username, at: m.createdTimestamp, content };
 }
@@ -195,7 +233,7 @@ function profileOf(ctx: Ctx, userId: string, isAsker: boolean, visible: Set<stri
     history.count
       ? `  Over the history you can use here: ${history.count} messages, first ${day(history.first)}, latest ${day(history.last)}; writes most in ${favourite.join(", ")}.`
       : "  No messages on record.",
-    `  This week: ${duration(week.voiceSeconds)} in voice, ${week.messages} messages. Voice since counting began: ${duration(all.voiceSeconds)}.`,
+    `  This week: ${duration(week.voiceSeconds)} in voice. Voice since counting began: ${duration(all.voiceSeconds)}.`,
     `  Badges: ${badges.join(", ") || "none yet"}.${streak > 1 ? ` Check-in streak: ${streak}.` : ""}${company.length ? ` Most voice time with: ${company.join(", ")}.` : ""}`,
   ].join("\n");
 }
@@ -247,15 +285,17 @@ export const barista: Feature = {
       }
       await i.deferReply();
       const guild = ctx.guild();
-      const names = namesOf(ctx);
-      const plainQuestion = untag(question, names);
-      const asker = guild.members.cache.get(i.user.id);
       const refs = new Refs();
       // Worked out once per question. Channels excluded since they were indexed don't count either.
       const visible = new Set([...(await loadVisible(ctx, i.channelId))].filter((id) => {
         const channel = guild.channels.cache.get(id);
         return channel !== undefined && channelAllowed(ctx, channel);
       }));
+      const here = visible.has(i.channelId);
+      if (c.valorant.enabled) visible.add("valorant"); // the match log, which anyone may ask about
+      const names = namesOf(ctx, visible);
+      const plainQuestion = untag(question, names);
+      const asker = guild.members.cache.get(i.user.id);
       const profile = (id: string) => profileOf(ctx, id, id === i.user.id, visible);
 
       // The conversation so far: this channel's last few questions and answers (2 hours). Their
@@ -274,8 +314,8 @@ export const barista: Feature = {
 
       // A head start: a first keyword search, and the channel's latest messages.
       const query = searchQuery(plainQuestion);
-      const first = query ? ctx.store.findMessages({ within: visible, query, limit: 10 }).map((e) => line(ctx, refs, e)) : [];
-      const live = i.channel && "messages" in i.channel ? await i.channel.messages.fetch({ limit: 15 }).catch(() => null) : null;
+      const first = query ? ctx.store.findMessages({ within: visible, query, limit: 10 }).map((e) => line(ctx, refs, e, visible)) : [];
+      const live = here && i.channel && "messages" in i.channel ? await i.channel.messages.fetch({ limit: 15 }).catch(() => null) : null;
       const recent = live
         ? [...live.values()]
             .reverse()
@@ -349,7 +389,13 @@ export const barista: Feature = {
 
   async sync(ctx) {
     if (ctx.config().ai.enabled && ctx.config().ai.index.enabled) untagIndex(ctx);
-    void backfill(ctx).catch((err) => ctx.log(`index: ${(err as Error).message}`));
+    void (async () => {
+      if (ctx.config().ai.enabled && ctx.config().ai.index.enabled && !rereading) {
+        rereading = true;
+        await rereadHashMessages(ctx).finally(() => (rereading = false));
+      }
+      await backfill(ctx);
+    })().catch((err) => ctx.log(`index: ${(err as Error).message}`));
   },
 
   async everyMinute(ctx) {

@@ -314,14 +314,25 @@ export class Store {
     return this.db.query<{ n: number }, string[]>(`SELECT COUNT(*) AS n FROM msg_fts WHERE ${where.join(" AND ")}`).get(...args)?.n ?? 0;
   }
 
-  /** Indexed messages that still contain Discord tags (<@id>, <@&id>, <#id>). */
+  /** Indexed messages that still contain people's or roles' tags (<@id>, <@&id>). */
   taggedMessages(): IndexEntry[] {
     return this.db
       .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, []>(
-        "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE content LIKE '%<@%' OR content LIKE '%<#%'",
+        "SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE content LIKE '%<@%'",
       )
       .all()
       .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
+  /** Takes every server message with a "#" in it out of the index, and says which they were. */
+  takeHashMessages(): { channelId: string; messageId: string }[] {
+    return this.db.transaction(() => {
+      const rows = this.db.query<{ channelId: string; messageId: string }, []>("SELECT channel_id AS channelId, message_id AS messageId FROM msg_fts WHERE content LIKE '%#%' AND channel_id != 'valorant'").all();
+      for (const r of rows) this.unindexMessage(r.messageId);
+      this.db.exec("DELETE FROM asks"); // earlier questions and answers may name such channels too
+      this.set("index.reread", JSON.stringify(rows));
+      return rows;
+    })();
   }
 
   messageCountBy(authorId: string): number {
