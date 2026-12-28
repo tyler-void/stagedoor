@@ -24,6 +24,8 @@ const WRITE_MS = 60_000;
 /** A drink ordered this long before sitting down is carried in. */
 const CARRY_MS = 15 * 60_000;
 const ASK_AGAIN_MS = 30_000;
+/** A crowd is over once it's been smaller this long, so a dropped connection doesn't flicker. */
+const THIN_MS = 5 * 60_000;
 /** Discord's limit. */
 const LONGEST = 500;
 
@@ -44,6 +46,9 @@ interface Table {
   tried: number;
   /** Someone wiped the bot's line, or Discord refused it: nothing more until the room has been empty. */
   hush: boolean;
+  /** Enough people for the crowd's line, and since when there have been fewer again. */
+  full?: boolean;
+  thin?: number | null;
 }
 interface State {
   tables: Record<string, Table>;
@@ -63,6 +68,8 @@ interface State {
 let known = false;
 let askedAt = 0;
 let looking = false;
+/** Whether it was switched on the last time round. */
+let was = false;
 /** What's on its way to a room: stopped when a person is faster, since Discord may keep it waiting. */
 const going = new Map<string, { text: string | null; stop: AbortController }>();
 /** When taking a line away was last tried, while it hasn't worked. */
@@ -95,9 +102,9 @@ function plainDrink(drink: string): string {
   return words.charAt(0).toLowerCase() + words.slice(1);
 }
 
-/** The line for these cups, or null without any: the two most ordered, then how many more. */
-export function lineFor(c: BotConfig["roomLine"], drinks: string[], since: Date, now: Date, timeZone: string): string | null {
-  if (drinks.length === 0) return null;
+/** The line for these cups: the two most ordered, then how many more. Null without any, except in a crowd, whose line stands without them too. */
+export function lineFor(c: BotConfig["roomLine"], drinks: string[], since: Date, now: Date, timeZone: string, full = false): string | null {
+  if (drinks.length === 0 && !full) return null;
   const count = new Map<string, number>();
   for (const d of drinks) count.set(d, (count.get(d) ?? 0) + 1);
   const all = [...count].sort((a, b) => b[1] - a[1]);
@@ -107,7 +114,8 @@ export function lineFor(c: BotConfig["roomLine"], drinks: string[], since: Date,
   const { from, to } = c.late;
   const late = from <= to ? hour >= from && hour < to : hour >= from || hour < to;
   const minute = Number(new Intl.DateTimeFormat("en-GB", { timeZone, minute: "2-digit" }).format(since));
-  return fill(late ? c.late.text : c.text, { drinks: said, since: `${hourIn(since, timeZone)}h${minute ? String(minute).padStart(2, "0") : ""}` }).slice(0, LONGEST);
+  const words = full ? c.crowd.text : late ? c.late.text : c.text;
+  return fill(drinks.length ? words : words.replace(/[\s,]*\{drinks\}/, ""), { drinks: said, since: `${hourIn(since, timeZone)}h${minute ? String(minute).padStart(2, "0") : ""}` }).slice(0, LONGEST);
 }
 
 /** Whether the bot may put `text` there now: over nothing, or over a line of its own, when it says something new. */
@@ -277,6 +285,12 @@ function ask(ctx: Ctx): void {
 /** One round, every ten seconds: cups land, and rooms with something new to say get their line. */
 export async function look(ctx: Ctx): Promise<void> {
   const { enabled } = ctx.config().roomLine;
+  if (enabled && !was) {
+    // Nothing was followed while it was off.
+    known = false;
+    askedAt = 0;
+  }
+  was = enabled;
   const nothing = (s: State) => Object.keys(s.tables).length === 0 && !Object.keys(s.lines).some((id) => isStray(s, id));
   if (looking || (!enabled && nothing(read(ctx)))) return;
   // Cut off from Discord, it can't hear what people write.
@@ -302,25 +316,33 @@ export async function look(ctx: Ctx): Promise<void> {
       for (const kept of [s.lines, s.starts, s.held, s.old]) for (const id of Object.keys(kept)) if (!ctx.guild().channels.cache.has(id)) delete kept[id];
       for (const [key, when] of Object.entries(s.placed)) if (when < now - 2 * CARRY_MS) delete s.placed[key];
       for (const [userId, roomId] of at) if (rooms.has(roomId)) land(ctx, s, userId, roomId);
+      const { people } = ctx.config().roomLine.crowd;
+      for (const [id, t] of Object.entries(s.tables)) {
+        const many = people > 0 && [...at.values()].filter((r) => r === id).length >= people;
+        if (many) Object.assign(t, { full: true, thin: null });
+        else if (t.full && now - (t.thin ??= now) >= THIN_MS) Object.assign(t, { full: false, thin: null });
+        if (people === 0) t.full = false;
+      }
     });
     await sweep(ctx);
     await Promise.all(
       Object.entries(read(ctx).tables).map(async ([id, before]) => {
         const line = read(ctx).lines[id] ?? null;
-        if (before.hush || before.cups.length === 0 || (line !== null && !before.mine.includes(line)) || (before.tried > 0 && now - before.tried < WRITE_MS)) return;
-        const from = `${before.seen} ${before.cups.length} ${hourIn(ctx.now(), ctx.config().timeZone)} ${line}`;
+        // Without cups or a crowd there's nothing to say, but a crowd's line may still be up.
+        if (before.hush || (before.cups.length === 0 && !before.full && line === null) || (line !== null && !before.mine.includes(line)) || (before.tried > 0 && now - before.tried < WRITE_MS)) return;
+        const from = `${before.seen} ${before.cups.length} ${before.full} ${hourIn(ctx.now(), ctx.config().timeZone)} ${line}`;
         const last = worked.get(id);
         if (last?.from === from && now - last.at < WRITE_MS) return;
         worked.set(id, { from, at: now });
-        const visible = await loadVisible(ctx, id);
+        const visible = before.cups.length ? await loadVisible(ctx, id) : new Set<string>();
         // Read again: people come, go and write while that loads.
         const s = read(ctx);
         const t = s.tables[id];
         if (!t || !known) return;
-        const text = lineFor(ctx.config().roomLine, t.cups.filter((cup) => visible.has(cup.channelId)).map((cup) => cup.drink), new Date(t.start ?? t.seen), ctx.now(), ctx.config().timeZone);
+        const text = lineFor(ctx.config().roomLine, t.cups.filter((cup) => visible.has(cup.channelId)).map((cup) => cup.drink), new Date(t.start ?? t.seen), ctx.now(), ctx.config().timeZone, t.full);
         if (text && mayWrite(t, s.lines[id] ?? null, text, ctx.now().getTime())) await write(ctx, id, text);
-        // The room was opened to people who can't read where any of it was ordered. (Nothing visible at all: that couldn't be worked out.)
-        if (!text && visible.size > 0) {
+        // The crowd is gone, or the room was opened to people who can't read where any of it was ordered. (Nothing visible at all: that couldn't be worked out.)
+        if (!text && (visible.size > 0 || t.cups.length === 0)) {
           edit(ctx, (s) => {
             const open = s.tables[id] as Table;
             s.old[id] = [...(s.old[id] ?? []), ...open.mine].slice(-6);
@@ -343,6 +365,7 @@ export const roomLine: Feature = {
     const tidy = () => void sweep(ctx).catch((err) => ctx.log(`roomLine: ${(err as Error).message}`));
     const here = (d: { guild_id: string }) => d.guild_id === ctx.config().guildId;
     known = false;
+    was = on();
     askedAt = 0;
     worked.clear();
     swept.clear();

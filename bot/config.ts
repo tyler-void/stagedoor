@@ -31,8 +31,8 @@ export interface BotConfig {
     ranks: Rank[];
     announceChannelId: string | null;
   };
-  /** The line under a voice room's name: the drinks on its table. {drinks}, {since} ("21h30"); `more` is for those past the first two, {n}; `late` takes over between these hours. */
-  roomLine: { enabled: boolean; text: string; more: string; late: { from: number; to: number; text: string } };
+  /** The line under a voice room's name: the drinks on its table. {drinks}, {since} ("21h30"); `more` is for those past the first two, {n}; `late` takes over between these hours, and `crowd` over both from so many people on (0: never), without {drinks} too. */
+  roomLine: { enabled: boolean; text: string; more: string; late: { from: number; to: number; text: string }; crowd: { people: number; text: string } };
   voiceRooms: { enabled: boolean; lobbyChannelId: string; categoryId: string | null; name: string; userLimit: number };
   gameRoles: { enabled: boolean; channelId: string; title: string; description: string; roles: { roleId: string; label: string; emoji?: string }[] };
   bestBrews: { enabled: boolean; channelId: string; emoji: string; threshold: number };
@@ -102,7 +102,7 @@ const DEFAULTS: BotConfig = {
     ranks: [],
     announceChannelId: null,
   },
-  roomLine: { enabled: false, text: "{drinks}, since {since}", more: "+{n} more", late: { from: 2, to: 6, text: "{drinks}, and nobody wants to go home" } },
+  roomLine: { enabled: false, text: "{drinks}, since {since}", more: "+{n} more", late: { from: 2, to: 6, text: "{drinks}, and nobody wants to go home" }, crowd: { people: 0, text: "so many people, one more stool, {drinks}" } },
   voiceRooms: { enabled: false, lobbyChannelId: "", categoryId: null, name: "🪑 {name}'s table", userLimit: 0 },
   gameRoles: { enabled: false, channelId: "", title: "Pick your games", description: "Press a button to get pinged for that game; press it again to stop.", roles: [] },
   bestBrews: { enabled: false, channelId: "", emoji: "☕", threshold: 5 },
@@ -189,10 +189,11 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     id("voiceRooms.lobbyChannelId", c.voiceRooms.lobbyChannelId);
     if (c.voiceRooms.categoryId !== null) id("voiceRooms.categoryId", c.voiceRooms.categoryId);
   }
-  if (!isPlain(c.roomLine) || !isPlain(c.roomLine.late)) problems.push("roomLine and roomLine.late must be objects");
+  if (!isPlain(c.roomLine) || !isPlain(c.roomLine.late) || !isPlain(c.roomLine.crowd)) problems.push("roomLine, roomLine.late and roomLine.crowd must be objects");
   else {
-    const { text, more, late } = c.roomLine;
-    for (const [at, words, needs] of [["text", text, "{drinks}"], ["more", more, "{n}"], ["late.text", late.text, "{drinks}"]] as const) if (typeof words !== "string" || !words.includes(needs)) problems.push(`roomLine.${at} must be a text with ${needs}`);
+    const { text, more, late, crowd } = c.roomLine;
+    if (crowd.people !== 0 && !(Number.isInteger(crowd.people) && crowd.people >= 2 && crowd.people <= 99)) problems.push("roomLine.crowd.people must be 2 to 99, or 0 for never");
+    for (const [at, words, needs] of [["text", text, "{drinks}"], ["more", more, "{n}"], ["late.text", late.text, "{drinks}"], ["crowd.text", crowd.text, "{drinks}"]] as const) if (typeof words !== "string" || !words.includes(needs)) problems.push(`roomLine.${at} must be a text with ${needs}`);
     for (const key of ["from", "to"] as const) if (!Number.isInteger(late[key]) || late[key] < 0 || late[key] > 23) problems.push(`roomLine.late.${key} must be 0-23`);
   }
   if (c.gameRoles.enabled) {
