@@ -76,9 +76,10 @@ export function greets(text: string): boolean {
   const has = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, "u").test(said);
   const come = "vô|vo|vào|vao|dô|dzô|dzo|zô|zo|tới|toi|đến|den|ghé|ghe";
   return (
-    has("hi+|hello+|helo+|hey+|alo+|a lô|hế lô|chào|chao|good morning|morning|good evening|gm|điểm danh|diem danh|check ?-?in|có mặt|co mat") ||
+    has("hi+|hell?[oô]+|hey+|al[oô]+|a lô|hế lô|chào|chao|good morning|morning|good evening|gm|điểm danh|diem danh|check ?-?in|có mặt|co mat") ||
     has(`(?:con|em|cháu|chau|tao|tôi|toi|mình|minh|tui|t|anh|chị|chi) (?:mới |moi |vừa |vua |lại |lai |đã |da )?(?:${come})`) ||
     /^(con|em|cháu|tao|tui|t) (đây|nè|day|ne)(?!\p{L})/u.test(said) ||
+    /^(con|em|cháu|tao|tui|t) qua (nha|nhe|nhé|rồi|roi|nè|ne|đây|day)(?!\p{L})/u.test(said) ||
     new RegExp(`^(?:${come}) (?:nha|nhe|nhé|rồi|roi|nè|ne|đây|day)(?!\\p{L})`, "u").test(said)
   );
 }

@@ -36,8 +36,8 @@ test("ordering clocks in whoever orders, not who it's for", () => {
 });
 
 test("what counts as saying hello", () => {
-  for (const yes of ["con vô nha chú", "Con vào rồi nè", "chào chú", "hello chú", "hi", "em mới tới", "điểm danh", "vô rồi nè chú", "check in", "alo chú ơi", "tao vô nha", "con dzô nha chú", "t vô nha", "chị tới rồi", "con lại vô nè", "con đây chú", "hiii chú", "morning chú", "con vo nha chu", "chao chu"]) expect([yes, greets(yes)]).toEqual([yes, true]);
-  for (const no of ["", "khách đang ngồi đâu vậy chú", "con về nha chú", "kéo Zit vô Bar", "chiều nay ai chơi không", "ai ngồi lâu nhất", "tối qua ai thắng vậy chú", "tối đến ai chơi", "cháo ngon không", "kéo tao qua Bar", "con vợ Zit đâu", "chi tiết đi chú"]) expect([no, greets(no)]).toEqual([no, false]);
+  for (const yes of ["con vô nha chú", "Con vào rồi nè", "chào chú", "hello chú", "hi", "em mới tới", "điểm danh", "vô rồi nè chú", "check in", "alo chú ơi", "tao vô nha", "con dzô nha chú", "t vô nha", "chị tới rồi", "con lại vô nè", "con đây chú", "hiii chú", "morning chú", "con vo nha chu", "chao chu", "alô chú", "helô", "hellô chú", "em qua nha", "con qua rồi nè chú"]) expect([yes, greets(yes)]).toEqual([yes, true]);
+  for (const no of ["", "khách đang ngồi đâu vậy chú", "con về nha chú", "kéo Zit vô Bar", "chiều nay ai chơi không", "ai ngồi lâu nhất", "tối qua ai thắng vậy chú", "tối đến ai chơi", "cháo ngon không", "kéo tao qua Bar", "con vợ Zit đâu", "chi tiết đi chú", "em qua Bar được không", "con qua nhà Zit chơi"]) expect([no, greets(no)]).toEqual([no, false]);
 });
 
 test("the day turns at midnight here, not in Greenwich; the streak pays; ranks follow, and trouble there stays there", async () => {
