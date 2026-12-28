@@ -7,6 +7,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { fill, pick } from "../logic.ts";
+import { clockIn } from "./beans.ts";
 import { menuOf } from "./drinks.ts";
 import { loadMembers, roomsFrom } from "../visibility.ts";
 
@@ -31,7 +32,8 @@ export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; cha
   const seat = ctx.guild().voiceStates.cache.get(o.for)?.channelId;
   const sitting = Boolean(seat) && roomsFrom(ctx.guild(), o.channelId).some((r) => r.id === seat);
   const happy = c.nag.enabled && first && sitting ? pick(c.nag.happy) : null;
-  return happy ? `${line}\n${fill(happy, { user: `<@${o.for}>`, drink: o.drink })}` : line;
+  // Whoever orders is here, so it clocks them in for the day; being bought a drink doesn't.
+  return [line, happy ? fill(happy, { user: `<@${o.for}>`, drink: o.drink }) : "", clockIn(ctx, o.by)?.replace(/^/, "-# ") ?? ""].filter(Boolean).join("\n");
 }
 
 function menuButtons(ctx: Ctx): ActionRowBuilder<ButtonBuilder>[] {

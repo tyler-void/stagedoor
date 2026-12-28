@@ -13,6 +13,7 @@ import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
+import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
 import { ladderTop } from "./nicknames.ts";
 import { tabFor } from "./tab.ts";
@@ -251,7 +252,7 @@ export function selfKnowledge(ctx: Ctx): string {
     c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to such an answer of yours in the chat" : ""}: talk to you. You can look up ${c.ai.index.enabled ? "old messages in open channels, " : ""}who sits in which voice room${c.order.enabled ? ", who ordered what" : ""}${c.beans.enabled ? ", the leaderboards" : ""}${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
     c.order.enabled && "/order: a drink from the menu, for oneself or someone else. You keep the tab",
     c.order.enabled && c.order.suggest.enabled && c.ai.ask.enabled && `asking you to add a new drink: you put it up in <#${c.order.suggest.channelId}>, and if it's approved it's on the menu the next day; one waiting idea each`,
-    c.beans.enabled && "/checkin: beans once a day, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
+    c.beans.enabled && "/checkin, or greeting you in the chat, or ordering a drink: clocks one in for the day, once, for beans, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
     c.achievements.enabled && "/achievements: badges like Night Owl and Ride or Die",
     c.table.enabled && c.voice.enabled && "/table: the week in voice as drink rings on one table",
     c.scarf.enabled && c.voice.enabled && "/scarf: the week in voice as a knitted scarf",
@@ -563,7 +564,7 @@ interface Question {
   channel: object | null;
   question: string;
   /** Called by name in the chat rather than with /ask: the message itself, and the one it replies to. */
-  chat?: { messageId: string; about: { author: string; text: string } | null };
+  chat?: { messageId: string; /** They greeted the bot, and that just clocked them in. */ clockedIn: boolean; about: { author: string; text: string } | null };
 }
 type HasMessages = { messages: { fetch(options: { limit: number }): Promise<ReadonlyMap<string, Message>> } };
 
@@ -623,7 +624,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     ].join("\n"),
     turns,
     [
-      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
       ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),
@@ -668,8 +669,12 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
   const replyTo = m.reference?.type === MessageReferenceType.Default && m.reference.channelId === m.channelId ? (m.reference.messageId ?? null) : null;
   const question = calledWith(m.content, role ? [me, role] : [me], replyTo !== null && said.has(replyTo));
   if (question === null) return;
+  // Saying hello to the guard is clocking in, whether or not he feels like answering.
+  const clocked = greets(question) ? clockIn(ctx, m.author.id) : null;
   // Out of money or patience: a sleepy face, not a message, so nobody can make it fill the chat.
-  if (!aiReady(ctx) || !underLimit(ctx, m.author.id)) return void (await m.react("😴").catch(() => {}));
+  const note = clocked ? `\n-# ${clocked}` : "";
+  const asleep = () => (clocked ? m.reply({ content: `😴${note}`, allowedMentions: { parse: [] } }) : m.react("😴")).catch(() => {});
+  if (!aiReady(ctx) || !underLimit(ctx, m.author.id)) return void (await asleep());
   const typing = () => ("sendTyping" in m.channel ? m.channel.sendTyping().catch(() => {}) : undefined);
   void typing();
   const still = setInterval(typing, 8000);
@@ -678,14 +683,14 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
     const { answer, sources } = await answerFor(ctx, {
       userId: m.author.id, username: m.author.username, channelId: m.channelId, channel: m.channel, question,
       // Nor is someone quoted who asked to be forgotten.
-      chat: { messageId: m.id, about: about && mayQuote(ctx, about) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
+      chat: { messageId: m.id, clockedIn: clocked !== null, about: about && mayQuote(ctx, about) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
     });
-    const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
+    const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}${note}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
     said.add(reply.id);
     if (said.size > 500) said.delete(said.values().next().value as string);
   } catch (err) {
     ctx.log(`mention: ${(err as Error).message}`);
-    await m.react("😴").catch(() => {});
+    await asleep();
   } finally {
     clearInterval(still);
   }

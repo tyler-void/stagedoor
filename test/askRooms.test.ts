@@ -609,3 +609,17 @@ test("/forget-me: no copy of theirs from the best-brews board, and no earlier an
   expect((await chat(s, `<@${BOT}> and then`)).all).not.toContain("her secret");
   s.store.setOptOut("ann", false);
 });
+
+test("saying hello to the bot clocks in once, and says so even when it's asleep", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, beans: { ...c.beans, enabled: true } });
+  call = async () => "you again";
+  expect((await chat(s, `<@${BOT}> con vô nha chú`)).replies[0].content).toBe("you again\n-# ☕ <@ben> clocked in! +10 beans · streak 🔥 1");
+  expect(message).toContain("which clocked them in");
+  expect((await chat(s, `<@${BOT}> con vô nha chú`)).replies[0].content).toBe("you again");
+  expect(message).not.toContain("which clocked them in");
+  call = async () => { throw new Error("overloaded"); };
+  expect((await chat(s, `<@${BOT}> chào chú`, { author: "ann" })).replies[0].content).toContain("😴\n-# ☕ <@ann> clocked in");
+  expect((await chat(s, `<@${BOT}> chào chú`, { author: "ann" })).reactions).toEqual(["😴"]);
+});

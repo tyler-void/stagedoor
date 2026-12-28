@@ -22,6 +22,8 @@ export interface BotConfig {
     messageCooldownSeconds: number;
     perVoiceMinute: number;
     checkinBase: number;
+    /** What's said when someone clocks in: {user}, {beans}, {streak}. `week` is added on every seventh day in a row, `already` answers a second /checkin. */
+    checkinTexts: { done: string; week: string; already: string };
     checkinStreakBonus: number;
     windowDays: number;
     /** Members lose a rank only once the bot has watched for a whole window, and only if this is on. */
@@ -91,6 +93,7 @@ const DEFAULTS: BotConfig = {
     messageCooldownSeconds: 60,
     perVoiceMinute: 1,
     checkinBase: 10,
+    checkinTexts: { done: "☕ {user} clocked in! +{beans} beans · streak 🔥 {streak}", week: "· a whole week, the next coffee's on the house!", already: "You already clocked in today ☕ (streak: 🔥 {streak}). Come back tomorrow!" },
     checkinStreakBonus: 2,
     windowDays: 30,
     demote: false,
@@ -215,9 +218,10 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!Array.isArray(lines) || lines.length === 0 || lines.some((l) => typeof l !== "string" || !l.includes("{for}"))) problems.push("order.suggest.lines need {for}");
     for (const [key, text] of Object.entries(texts)) if (typeof text !== "string" || !text.trim()) problems.push(`order.suggest.${key} must be a text`);
   }
-  const confirm = c.ai.ask.confirmMove;
-  if (!isPlain(confirm)) problems.push("ai.ask.confirmMove must be an object");
-  else for (const [key, text] of Object.entries(confirm)) if (typeof text !== "string" || !text.trim()) problems.push(`ai.ask.confirmMove.${key} must be a text`);
+  for (const [at, texts] of [["ai.ask.confirmMove", c.ai.ask.confirmMove], ["beans.checkinTexts", c.beans.checkinTexts]] as const) {
+    if (!isPlain(texts)) problems.push(`${at} must be an object`);
+    else for (const [key, text] of Object.entries(texts)) if (typeof text !== "string" || !text.trim()) problems.push(`${at}.${key} must be a text`);
+  }
   if (c.order.enabled) {
     const drinks = Object.keys(c.order.menu);
     if (drinks.length === 0 || drinks.length > 25) problems.push("order.menu needs 1-25 drinks");
