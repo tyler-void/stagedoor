@@ -459,3 +459,16 @@ test("asked for one message, the question itself doesn't take its place", async 
   call = async (run) => run("read_messages", { author: "ben", channel: null, after: null, before: null, order: "newest", limit: 1 });
   expect((await chat(s, `<@${BOT}> my last bicycle message?`)).all).toContain("bicycle stolen");
 });
+
+test("the leaderboards and today's ladder come with every question", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, beans: { ...c.beans, enabled: true }, nicknames: { ...c.nicknames, enabled: true, format: "handsome {n}" } });
+  s.ctx.now = () => new Date(Date.UTC(2026, 11, 28, 12));
+  s.store.add("ben", "2026-12-27", { beans: 50, voiceSeconds: 7200, messages: 3 }, "ben");
+  s.store.add("ann", "2026-12-10", { beans: 90, voiceSeconds: 36000 }, "ann");
+  s.store.set("nicknames.numbers", JSON.stringify({ ann: 2, ben: 1, gone: 3 }));
+  await chat(s, `<@${BOT}> who sat the longest`);
+  expect(message).toContain('last 7 days (most beans first):\n1. <@ben> "ben": 50 beans, 2h 0m in voice, 3 messages\n\nLeaderboard, last 30 days:\n1. <@ann> "ann": 90 beans, 10h 0m in voice');
+  expect(message).toMatch(/"handsome 1": <@ben> "ben"\n- "handsome 2": <@ann> "ann"(?!\n- )/);
+});
