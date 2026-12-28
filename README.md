@@ -86,6 +86,7 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 | `bestBrews` | Messages with enough ☕ reactions are copied to a hall-of-fame channel |
 | `greeter` | A random welcome line for each new member |
 | `order` | `/order` a drink from the café's menu, for yourself or someone else. `nag`: whoever sits down in voice without a drink gets a word in one channel, with the menu as buttons and one to be left alone; at most once in `againHours`, and only for rooms everyone there can see |
+| `order.suggest` | Members ask the bot for a new drink; it posts a card, and administrators or `roleIds` say yes or no. A yes is on the menu the next day, with lines the AI writes, and can be taken off again |
 | `customerOfTheDay` | Each morning, a role for one member who was around that week |
 | `table` | `/table`: one café table a week, and everyone leaves the rings of their own drink on it, in its colour, as is their name tag: one per hour in voice, darker after midnight, cups closer the more time people spent together. Rings never move once made. Café Wrapped carries the finished table (the scarf, where there's no table). Drawn in a process of its own; the dark edge imitates the coffee-ring effect (Deegan et al., Nature 389, 827, 1997) |
 | `status` | The bot's own status in the member list: a line from `busy` while people are in voice (`{n}` is how many), else one from `empty`; another each hour |
@@ -107,7 +108,7 @@ The bot runs, and `/ask` answers from a first version of its search. What it can
 - [x] **Forum posts and threads**, active and archived, private ones included, and the text chat of voice channels.
 - [x] **Who said it, under today's name.** Snippets show the author's current name (or "left the server"); profiles give each member's first and latest message, message count and favourite channels over the whole history.
 - [ ] **More per member:** messages per year, the words and emoji they use most.
-- [x] **Called by name.** With `ai.ask.mentions`, tagging the bot, or replying to such an answer, gets a short reply in the chat: the same search, the same rules on private channels and the same limits as `/ask` (past them it only reacts with 😴).
+- [x] **Called by name.** With `ai.ask.mentions`, tagging the bot, or replying to such an answer, gets a short reply in the chat: the same search, the same rules on private channels and the same limits as `/ask` (past them it only reacts with 😴). An administrator can have it move people between voice rooms: at once when their whole message is that order ("kéo Zit qua Phòng Trà đi chú"), else after pressing a button.
 - [x] **Search tools.** `/ask`'s model searches by itself: keywords narrowed by member, channel and dates, messages read in order (one person in one channel, a period), member profiles, Valorant matches newest first. Citations keep one numbering per answer.
 - [x] **A memory of the conversation.** The channel's last few `/ask` questions and answers (2 hours) go along as conversation turns, with the channel's latest messages; the stable start of the prompt is cached.
 - [ ] **Know the people from the start.** Beans, voice and badges only count from when the bot started (2026-12-19). Rebuild message counts per member per day from the history, so profiles and Wrapped have a past (voice can't be rebuilt: Discord keeps no voice history).

@@ -10,6 +10,8 @@ export interface Ctx {
   guild(): Guild;
   log(message: string): void;
   now(): Date;
+  /** Registers the slash commands again, after something they list has changed. */
+  refreshCommands?(): Promise<void>;
 }
 
 /** One thing the bot does. Every handler checks its own `enabled` setting each time it runs. */

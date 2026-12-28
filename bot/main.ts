@@ -17,6 +17,7 @@ import { barista } from "./features/barista.ts";
 import { beans } from "./features/beans.ts";
 import { bestBrews } from "./features/bestBrews.ts";
 import { cafe } from "./features/cafe.ts";
+import { drinks, menuOf } from "./features/drinks.ts";
 import { evening } from "./features/evening.ts";
 import { gameRoles } from "./features/gameRoles.ts";
 import { nicknames } from "./features/nicknames.ts";
@@ -30,7 +31,7 @@ import { valorant } from "./features/valorant.ts";
 import { wrapped } from "./features/wrapped.ts";
 import { Store } from "./store.ts";
 
-const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, table, scarf, wrapped, evening, polls, status, tab];
+const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, table, scarf, wrapped, evening, polls, status, tab, drinks];
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
@@ -83,10 +84,12 @@ const ctx: Ctx = {
   },
   log,
   now: () => new Date(),
+  refreshCommands: () => registerCommands(),
 };
 
 /** Registers this server's slash commands (a bulk overwrite: commands no feature offers go away). */
 async function registerCommands() {
+  menuOf(ctx); // /order lists the members' drinks too
   // A test bot's commands carry its prefix (/dev-ask), so they never sit next to the real ones under the same name.
   const commands = FEATURES.flatMap((f) => f.commands?.(config) ?? []).map((c) => ({ ...c, name: `${config.commandPrefix}${c.name}`.slice(0, 32) }));
   await ctx.guild().commands.set(commands);

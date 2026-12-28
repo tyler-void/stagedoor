@@ -7,6 +7,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { fill, pick } from "../logic.ts";
+import { menuOf } from "./drinks.ts";
 import { loadMembers, roomsFrom } from "../visibility.ts";
 
 const HOUR = 3_600_000;
@@ -25,7 +26,7 @@ export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; cha
   const since = ctx.now().getTime() - c.nag.againHours * HOUR;
   const first = !ctx.store.orderedSince(o.for, since);
   ctx.store.addOrder({ at: ctx.now().getTime(), ...o });
-  const line = fill(pick(c.menu[o.drink] ?? []) ?? "☕ Here you go: one {drink}.", { drink: o.drink, user: `<@${o.by}>`, for: `<@${o.for}>` });
+  const line = fill(pick(menuOf(ctx)[o.drink] ?? []) ?? "☕ Here you go: one {drink}.", { drink: o.drink, user: `<@${o.by}>`, for: `<@${o.for}>` });
   // Only for a seat everyone here can see: cheering would tell on someone in a hidden room.
   const seat = ctx.guild().voiceStates.cache.get(o.for)?.channelId;
   const sitting = Boolean(seat) && roomsFrom(ctx.guild(), o.channelId).some((r) => r.id === seat);
@@ -35,7 +36,7 @@ export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; cha
 
 function menuButtons(ctx: Ctx): ActionRowBuilder<ButtonBuilder>[] {
   const buttons = [
-    ...Object.keys(ctx.config().order.menu).slice(0, 24).map((d) => new ButtonBuilder().setCustomId(`tab:d:${d}`.slice(0, 100)).setLabel(d.slice(0, 80)).setStyle(ButtonStyle.Secondary)),
+    ...Object.keys(menuOf(ctx)).slice(0, 24).map((d) => new ButtonBuilder().setCustomId(`tab:d:${d}`.slice(0, 100)).setLabel(d.slice(0, 80)).setStyle(ButtonStyle.Secondary)),
     new ButtonBuilder().setCustomId("tab:quiet").setLabel(ctx.config().order.nag.quiet.slice(0, 80)).setStyle(ButtonStyle.Danger),
   ];
   return Array.from({ length: Math.ceil(buttons.length / 5) }, (_, r) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(r * 5, r * 5 + 5)));
@@ -92,7 +93,7 @@ export const tab: Feature = {
         await i.reply({ content: on ? c.nag.quietOn : c.nag.quietOff, flags: MessageFlags.Ephemeral });
         return;
       }
-      const drink = Object.keys(c.menu).find((d) => `d:${d}` === value || (value.length >= 90 && `d:${d}`.startsWith(value)));
+      const drink = Object.keys(menuOf(ctx)).find((d) => `d:${d}` === value || (value.length >= 90 && `d:${d}`.startsWith(value)));
       if (!c.enabled || !drink) return void (await i.reply({ content: "🫗 That's off the menu now.", flags: MessageFlags.Ephemeral }));
       const now = ctx.now().getTime();
       if (now - (pressed.get(i.user.id) ?? 0) < 20_000) return void (await i.reply({ content: "🥤 One at a time.", flags: MessageFlags.Ephemeral }));

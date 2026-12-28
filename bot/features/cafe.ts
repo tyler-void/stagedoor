@@ -1,8 +1,9 @@
 // The café's front of house: a greeting for each new member, /order for a drink, and a customer
 // of the day picked each morning from the people who were around that week.
 
-import { Events, SlashCommandBuilder } from "discord.js";
+import { Events, MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
+import { menuOf, menuWith } from "./drinks.ts";
 import { serve } from "./tab.ts";
 import { dayKey, daysBefore, fill, hourIn, pick } from "../logic.ts";
 
@@ -38,7 +39,7 @@ export const cafe: Feature = {
 
   commands(config) {
     if (!config.order.enabled) return [];
-    const drinks = Object.keys(config.order.menu);
+    const drinks = Object.keys(menuWith(config));
     return [
       new SlashCommandBuilder()
         .setName("order")
@@ -58,6 +59,7 @@ export const cafe: Feature = {
   command: {
     async order(ctx, i) {
       const drink = i.options.getString("drink", true);
+      if (!menuOf(ctx)[drink]) return void (await i.reply({ content: "🫗 That's off the menu now.", flags: MessageFlags.Ephemeral })); // picked from an old list
       const forUser = i.options.getUser("for");
       const text = serve(ctx, { by: i.user.id, for: forUser?.id ?? i.user.id, drink, channelId: i.channelId });
       await i.reply({ content: forUser ? `${text}\n-# 🎁 a treat from ${i.user}` : text, allowedMentions: { users: forUser ? [forUser.id] : [] } });

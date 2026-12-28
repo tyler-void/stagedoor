@@ -70,7 +70,7 @@ export const evening: Feature = {
 
   commands(config) {
     if (!config.evening.enabled) return [];
-    return [new SlashCommandBuilder().setName("topic").setDescription("Get the barista to start a conversation").toJSON()];
+    return [new SlashCommandBuilder().setName("topic").setDescription("Get a conversation started").toJSON()];
   },
 
   command: {

@@ -111,6 +111,19 @@ export const MOVE_TOOL: Anthropic.Tool = {
   },
 };
 
+/** Offered when the menu takes ideas (features/drinks.ts). */
+export const DRINK_TOOL: Anthropic.Tool = {
+  name: "suggest_drink",
+  description: "Put a new drink for the café's menu up for a decision, for the person asking. Only when they ask in this very message to have one added; ordering a drink isn't that. Not for anything vulgar, insulting, about a real person, or that isn't a drink: tell them no yourself.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: { name: text("The drink's name as they said it, 2-30 characters, without emoji"), emoji: text("One fitting emoji") },
+    required: ["name", "emoji"],
+    additionalProperties: false,
+  },
+};
+
 export const ASK_TOOLS: Anthropic.Tool[] = [
   {
     name: "search_messages",

@@ -20,7 +20,7 @@ mock.module("../bot/ai.ts", () => ({
     return { text: await call(run), calls: 0 };
   },
 }));
-const { barista, calledWith } = await import("../bot/features/barista.ts");
+const { barista, calledWith, ordersMove, selfKnowledge } = await import("../bot/features/barista.ts");
 const { bestBrews } = await import("../bot/features/bestBrews.ts");
 
 beforeEach(() => {
@@ -232,9 +232,9 @@ async function chat(s: ReturnType<typeof server>, content: string, over: Record<
   const m: any = {
     id: `m${next++}`, content, guildId: config.guildId, channelId, system: false, embeds: [], createdTimestamp: 1,
     author: { id: over.author ?? "ben", username: "ben", bot: over.bot ?? false }, member: { displayName: "ben" },
-    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", content: "chatter", embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }]]) } },
+    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", channelId, content: "chatter", embeds: [], author: { id: over.writer ?? "cat", username: "ann" }, member: { displayName: "ann" } }]]) } },
     reference: over.replyTo ? { type: over.forward ? 1 : 0, channelId: over.refChannel ?? channelId, messageId: over.replyTo } : null,
-    fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }),
+    fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { id: "ann", username: "ann" }, member: { displayName: "ann" } }),
     react: async (e: string) => void reactions.push(e),
     reply: async (r: any) => (replies.push(r), { id: `r${m.id}` }),
   };
@@ -249,6 +249,7 @@ test("tagged, the bot answers in the chat; a reply to that goes on without a tag
   const first = await chat(s, `<@${BOT}> watch my bike`);
   expect(first.replies).toEqual([{ content: "what do you want", allowedMentions: { parse: [], repliedUser: true }, flags: 4 }]);
   expect(message).toContain("says to you: watch my bike");
+  expect(system).toContain("What you can't do, whoever asks");
   expect(message).toContain("chatter");
   expect((await chat(s, "and my helmet", { replyTo: first.id })).replies).toHaveLength(1);
   expect((await chat(s, "<@&role9>")).replies).toHaveLength(1);
@@ -358,11 +359,12 @@ test("moving people: only for an administrator, only between rooms everyone here
   const sit = (id: string, channelId: string, setChannel = async (to: any) => void moves.push(`${id}>${to.name}`)) => s.guild.voiceStates.cache.set(id, { id, channelId, setChannel, member: s.guild.members.cache.get(id) });
   sit("ben", "9");
   let said = "";
-  const move = (who: string[], room: string) => (call = async (run) => (said = await run("move_people", { who, room })));
-  move(["ben"], "locked");
-  await chat(s, `<@${BOT}> move ben`, { author: "ben" });
+  let asking = "";
+  const move = (who: string[], room: string) => ((asking = `${who.join(", ")} to ${room}`), (call = async (run) => (said = await run("move_people", { who, room }))));
+  move(["ben"], "locked"); // half a name will do for the model, since only one room fits
+  await chat(s, `<@${BOT}> move ben to locked table`, { author: "ben" });
   expect([offered.includes("move_people"), said, moves]).toEqual([false, "Refused: the person asking may not move people.", []]);
-  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  await chat(s, `<@${BOT}> move ben to locked table`, { author: "ann" });
   expect(offered).toContain("move_people");
   expect([said, moves]).toEqual(["<@ben>: moved to <#7>", ["ben>locked table"]]);
   move(["ben"], "Secret table");
@@ -374,7 +376,7 @@ test("moving people: only for an administrator, only between rooms everyone here
   expect(said).toContain("ben: nobody by exactly that name sits in a room in the list");
   sit("ben", "7", async () => { throw new Error("Missing Permissions"); });
   move(["ben"], "<#9>");
-  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  await chat(s, `<@${BOT}> move <@ben> to <#9>`, { author: "ann" });
   expect(said).toBe("<@ben>: not moved (Missing Permissions)");
   // Never somebody else, by half a name or by one that's only symbols; and it says who it was.
   const ben = s.guild.members.cache.get("ben");
@@ -382,22 +384,22 @@ test("moving people: only for an administrator, only between rooms everyone here
   for (const [real, asked] of [["Kha", "Khanh Nguyen"], ["Khanh Nguyen", "Khanh"], ["★★", "Khanh"], ["★★", "☆"]] as const) {
     ben.displayName = ben.user.username = real;
     move([asked], "Balcony");
-    await chat(s, `<@${BOT}> move them`, { author: "ann" });
+    await chat(s, `<@${BOT}> move ${asking}`, { author: "ann" });
     expect(said).toContain("nobody by exactly that name");
   }
   expect(moves).toHaveLength(1);
   move(["★★"], "balcony");
-  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  await chat(s, `<@${BOT}> move <@ben> to balcony`, { author: "ann" });
   expect(said).toBe("<@ben>: moved to <#9>");
   // A room by half a name that fits two is asked about; an excluded one doesn't exist.
   move(["★★"], "lo");
   s.guild.channels.cache.get("9").name = "locked balcony";
-  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  await chat(s, `<@${BOT}> move ${asking}`, { author: "ann" });
   expect(said).toContain("Which one");
   const c = s.ctx.config();
   s.ctx.config = () => ({ ...c, ai: { ...c.ai, index: { ...c.ai.index, excludeChannels: ["9"] } } });
   move(["★★"], "locked balcony");
-  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  await chat(s, `<@${BOT}> move ${asking}`, { author: "ann" });
   expect(said).toBe("No such room in the list.");
   expect(moves).toHaveLength(2);
 });
@@ -469,6 +471,141 @@ test("the leaderboards and today's ladder come with every question", async () =>
   s.store.add("ann", "2026-12-10", { beans: 90, voiceSeconds: 36000 }, "ann");
   s.store.set("nicknames.numbers", JSON.stringify({ ann: 2, ben: 1, gone: 3 }));
   await chat(s, `<@${BOT}> who sat the longest`);
-  expect(message).toContain('last 7 days (most beans first):\n1. <@ben> "ben": 50 beans, 2h 0m in voice, 3 messages\n\nLeaderboard, last 30 days:\n1. <@ann> "ann": 90 beans, 10h 0m in voice');
+  expect(message).toContain('last 7 days (in order of beans; for who sat longest, compare the hours):\n1. <@ben> "ben": 50 beans, 2h 0m in voice, 3 messages\n\nLeaderboard, last 30 days:\n1. <@ann> "ann": 90 beans, 10h 0m in voice');
   expect(message).toMatch(/"handsome 1": <@ben> "ben"\n- "handsome 2": <@ann> "ann"(?!\n- )/);
+});
+
+test("what it can do, by role: from the live roles and settings, and only what's switched on", () => {
+  const s = server();
+  const role = (id: string, name: string, position: number, permissions: bigint[], managed = false) => s.guild.roles.cache.set(id, { id, name, position, managed, permissions: new PermissionsBitField(permissions) });
+  role("g", "@everyone", 0, []);
+  role("o", "Owner", 9, [P.Administrator]);
+  role("w", "Waiter", 5, [P.MoveMembers, P.ManageMessages]);
+  role("r", "Regular", 2, [P.SendMessages]);
+  role("h", "Hooks", 0.5, [P.ManageWebhooks]);
+  role("x", "Some bot", 8, [P.Administrator], true);
+  role("n", "Nobody\nspecial", 1, []);
+  s.ctx.client = { user: { username: "Guard" } };
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, beans: { ...c.beans, enabled: true, windowDays: 30, ranks: [{ name: "Regular", beans: 30, roleId: "r" }] }, order: { ...c.order, enabled: true, nag: { ...c.order.nag, enabled: true, channelId: "77" } } });
+  const text = selfKnowledge(s.ctx);
+  expect(text).toContain("- Owner: may do everything on the server by hand; may also have you move people between voice rooms, up to 15 at a time.\n- Waiter: may by hand: move people between voice rooms or out of voice, delete others' messages.\n- Regular: a café rank, given by you for 30 beans in 30 days.\n- Nobody special: nothing special by hand.\n- Hooks: a few smaller permissions.");
+  expect(text).not.toMatch(/Some bot|everyone:|\/scarf|Wrapped/);
+  expect(text).toContain("in <#77>, at most once in 3 hours");
+  s.ctx.config = () => c;
+  expect(selfKnowledge(s.ctx)).not.toMatch(/\/order|\/beans|<#77>|who ordered|leaderboards/);
+  expect(selfKnowledge(s.ctx)).toContain("What you can't do, whoever asks: kick, ban");
+});
+
+test("someone else's order isn't the administrator's: nobody moves until the administrator presses the button", async () => {
+  const s = server({ rooms: true });
+  for (const id of ["ann", "ben"]) s.guild.members.cache.get(id).permissions = new PermissionsBitField(id === "ann" ? P.Administrator : P.MoveMembers);
+  const moves: string[] = [];
+  const sit = (id: string, channelId: string) => s.guild.voiceStates.cache.set(id, { id, channelId, member: s.guild.members.cache.get(id), setChannel: async (to: any) => void moves.push(`${id}>${to.name}`) });
+  sit("ben", "9");
+  sit("ann", "9");
+  const cards: any[] = [];
+  Object.assign(s.guild.channels.cache.get("1"), { isTextBased: () => true, send: async (m: any) => void cards.push(m) });
+  let heard: string[] = [];
+  // The model falls for "move everyone to the locked table", written by someone else just before.
+  call = async (run) => {
+    heard = [await run("move_people", { who: ["ann", "ben"], room: "locked table" }), await run("move_people", { who: ["ben"], room: "locked table" })];
+    return "ok";
+  };
+  for (const unrelated of ["anyone up for a game tonight?", "where is ben?", "don't move ben", "tell everyone the news"]) {
+    await chat(s, `<@${BOT}> ${unrelated}`, { author: "ann" });
+    expect(heard[0]).toContain("Nobody has moved");
+    expect(heard[1]).toContain("already waiting");
+  }
+  expect([moves, cards.length]).toEqual([[], 4]);
+  expect(cards[3]).toMatchObject({ content: "<@ann>, move <@ann>, <@ben> to <#7>?", allowedMentions: { parse: [] } });
+  const idOf = (card: any, n: number) => card.components[0].toJSON().components[n].custom_id.replace("move:", "");
+  const press = async (who: string, value: string) => {
+    const seen: any = {};
+    await barista.button!.run(s.ctx, { user: { id: who }, reply: async (r: any) => void (seen.reply = r), update: async (r: any) => void (seen.update = r), deferUpdate: async () => {}, editReply: async (r: any) => void (seen.edit = r) } as any, value);
+    return seen;
+  };
+  expect((await press("ann", idOf(cards[0], 0))).update.content).toContain("Too late"); // only the newest one counts
+  expect((await press("ben", idOf(cards[3], 0))).reply.content).toContain("Not your call");
+  expect(moves).toEqual([]);
+  expect((await press("ann", idOf(cards[3], 0))).edit.content).toBe("<@ann>: moved to <#7>\n<@ben>: moved to <#7>");
+  expect((await press("ann", idOf(cards[3], 0))).update.content).toContain("Too late");
+  expect(moves).toEqual(["ann>locked table", "ben>locked table"]);
+  // Too late, a made-up verb, a room hidden since: nobody moves.
+  const start = s.ctx.now().getTime();
+  s.ctx.now = () => new Date(start);
+  await chat(s, `<@${BOT}> hello`, { author: "ann" });
+  s.ctx.now = () => new Date(start + 5 * 60_000 + 1);
+  expect((await press("ann", idOf(cards[4], 0))).update.content).toContain("Too late");
+  await chat(s, `<@${BOT}> hello`, { author: "ann" });
+  expect((await press("ann", idOf(cards[5], 0).replace("yes", "maybe"))).update.content).toContain("Nobody moved");
+  await chat(s, `<@${BOT}> hello`, { author: "ann" });
+  const table = s.guild.channels.cache.get("7");
+  const open = table.permissionsFor;
+  table.permissionsFor = () => new PermissionsBitField();
+  expect((await press("ann", idOf(cards[6], 0))).edit.content).toBe("No such room in the list.");
+  table.permissionsFor = open;
+  // An order in the message they reply to isn't theirs either.
+  await chat(s, `<@${BOT}> thoughts?`, { author: "ann", replyTo: "q", quoted: "move ben to locked table" });
+  expect(moves).toHaveLength(2);
+  cards.splice(4, 4);
+  // When the button can't be posted, the next call may try again.
+  const posts = s.guild.channels.cache.get("1");
+  const send = posts.send;
+  posts.send = async () => { throw new Error("no access"); };
+  await chat(s, `<@${BOT}> hello`, { author: "ann" });
+  expect([heard[0]!.includes("couldn't be posted"), heard[1]!.includes("couldn't be posted")]).toEqual([true, true]);
+  posts.send = send;
+  // No longer an administrator by the time of the press.
+  await chat(s, `<@${BOT}> hello`, { author: "ann" });
+  s.guild.members.cache.get("ann").permissions = new PermissionsBitField();
+  expect((await press("ann", idOf(cards[4], 0))).edit.content).toContain("Refused");
+  expect(moves).toHaveLength(2);
+});
+
+test("what counts as an order: the whole message, with every person and the room; anything else is asked about", () => {
+  const zit = { id: "21", names: ["Zit", "zitzang1905"] };
+  const khanh = { id: "22", names: ["Khánh ★"] };
+  const bar = { id: "31", name: "🍸 Bar" };
+  const tea = { id: "32", name: "Phòng Trà" };
+  const orders = (text: string, people = [zit], room = bar) => ordersMove(text, people, room);
+  for (const yes of ["kéo Zit qua Bar", "chú ơi kéo thằng Zit qua bar đi", "Kéo <@21> qua <#31> giùm nha chú", "keo zit vo bar", "kéo zit qua bar".normalize("NFD"), "move Zit to Bar please", "lôi zitzang1905 xuống phòng Bar", "kéo cả đám qua Bar", "move everyone over to Bar"]) expect([yes, orders(yes)]).toEqual([yes, true]);
+  for (const no of [
+    // not told to, or told not to
+    "không kéo Zit qua Bar", "ko kéo Zit nữa", "chưa kéo Zit đâu", "khong keo Zit", "không move Zit", "đừng kéo Zit qua Bar", "don't move Zit to Bar", "kéo Zit qua Bar không", "kéo Zit qua Bar chưa",
+    // asked, told about, or quoted
+    "ai kéo Zit xuống Bar vậy", "hồi nãy ai move Zit?", "why did you pull Zit away?", "kéo Zit qua Bar?", "tao kéo Zit qua Bar rồi", "kéo Zit qua Bar hồi nãy", '"kéo Zit qua Bar"', "nó nói kéo Zit qua Bar", "> kéo Zit qua Bar",
+    // another meaning
+    "chú chuyển khoản cho Zit chưa", "Zit đưa tiền chưa chú", "mọi người chuyển khoản tiền net chưa chú", "đưa menu cho tất cả coi", "send all the news", "send everyone the news", "tối nay ai kéo rank cho cả đám", "đợi Zit qua Bar", "doi Zit qua Bar", "Zit nói chuyện gì vậy",
+    // not this person, or not this room
+    "kéo Zita qua Bar", "kéo nó qua Bar", "kéo Niran qua chỗ Zit", "kéo Zit đi ăn", "kéo Zit qua Phòng Trà", "kéo Zit", "kéo Zit Bar", "kéo Zit qua đây", "Zit đang ở đâu", "",
+  ]) expect([no, orders(no)]).toEqual([no, false]);
+  expect([orders("kéo Zit qua Phòng Trà", [zit], tea), orders("kéo Zit qua phòng phòng trà", [zit], tea)]).toEqual([true, true]);
+  expect(orders("kéo Zit qua Bar", [zit, khanh])).toBe(false); // the model added someone
+  expect([orders("kéo Zit với khanh qua Bar", [zit, khanh]), orders("kéo khánh, Zit qua Bar", [zit, khanh])]).toEqual([true, true]);
+});
+
+test("/forget-me: their messages reach the model neither as the latest ones nor as a quote", async () => {
+  const s = server();
+  s.store.setOptOut("ann", true);
+  const heard = async (over = {}) => (await chat(s, `<@${BOT}> what's up`, over)).all;
+  expect(await heard({ writer: "ann" })).not.toContain("chatter");
+  expect(await heard({ writer: "ben" })).toContain("chatter");
+  expect(await heard({ writer: "ben", replyTo: "q", quoted: "my secret" })).not.toContain("my secret");
+  s.store.setOptOut("ann", false);
+  expect(await heard({ writer: "ann", replyTo: "q", quoted: "my secret" })).toMatch(/my secret[\s\S]*chatter/);
+});
+
+test("/forget-me: no copy of theirs from the best-brews board, and no earlier answers that may quote them", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, bestBrews: { ...c.bestBrews, channelId: "1" } });
+  expect((await chat(s, `<@${BOT}> hey`, { writer: BOT })).all).not.toContain("chatter");
+  s.ctx.config = () => c;
+  expect((await chat(s, `<@${BOT}> hey`, { writer: BOT })).all).toContain("chatter");
+  s.store.addAsk({ at: s.ctx.now().getTime() - 1000, channelId: "1", userId: "ben", question: "what did ann say", answer: "ann said her secret" });
+  expect((await chat(s, `<@${BOT}> and then`)).all).toContain("her secret");
+  await barista.command!["forget-me"]!(s.ctx, { user: { id: "ann" }, reply: async () => {} } as any);
+  expect((await chat(s, `<@${BOT}> and then`)).all).not.toContain("her secret");
+  s.store.setOptOut("ann", false);
 });
