@@ -20,7 +20,8 @@ const toldAt = (ctx: Ctx): Record<string, number> => JSON.parse(ctx.store.get(TO
 /** When each person's drink buttons last worked. */
 const pressed = new Map<string, number>();
 
-const quiet = (ctx: Ctx) => new Set<string>(JSON.parse(ctx.store.get(QUIET) ?? "[]"));
+/** Who pressed "leave me alone". */
+export const quiet = (ctx: Ctx) => new Set<string>(JSON.parse(ctx.store.get(QUIET) ?? "[]"));
 
 /** Writes a drink down and says the menu's line; the guard cheers up when it's for someone who's sitting. */
 export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; channelId: string }): string {

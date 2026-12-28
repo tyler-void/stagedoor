@@ -6,6 +6,7 @@ import type { Ctx, Feature } from "../context.ts";
 import { dayKey, daysBefore, duration, fill } from "../logic.ts";
 import { DRINKS, type Guest, type Pair, plainName, ringsOf, type Seats, seat, seated } from "../table.ts";
 import type { Job } from "../drawTable.ts";
+import { lastOut } from "./lastOut.ts";
 
 const SEATS = "table.seats";
 const REUSE_MS = 10 * 60_000;
@@ -64,6 +65,14 @@ function setTable(ctx: Ctx): { week: string; guests: Guest[]; others: Guest[]; p
 const total = (g: Guest) => g.days.reduce((sum, d) => sum + d.seconds, 0);
 const hours = (g: Guest) => (total(g) < 3600 ? `${Math.round(total(g) / 60)}m` : `${Math.floor(total(g) / 3600)}h`);
 
+/** One drawing at a time: each takes about 150 MB, and the bot's container has 256. */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const mine = turn.then(run);
+  turn = mine.catch(() => {});
+  return mine;
+}
+
 async function draw(job: Job): Promise<Uint8Array> {
   const child = Bun.spawn([process.execPath, new URL("../drawTable.ts", import.meta.url).pathname], {
     stdin: new Blob([JSON.stringify(job)]),
@@ -78,7 +87,7 @@ async function draw(job: Job): Promise<Uint8Array> {
   return image;
 }
 
-async function make(ctx: Ctx): Promise<Drawn | null> {
+async function make(ctx: Ctx, finished: boolean): Promise<Drawn | null> {
   const { week, guests, others, pairs, seats } = setTable(ctx);
   if (guests.length === 0) return null;
   const guild = ctx.guild();
@@ -88,7 +97,12 @@ async function make(ctx: Ctx): Promise<Drawn | null> {
     return plainName(user?.globalName, user?.username, ctx.store.totals(id, "0000-00-00").name);
   };
   const title = fill(ctx.config().table.title, { week: String(weekNumber(week)) });
-  const image = await draw({ week, title, guests: guests.map((g) => ({ name: nameOf(g.id), hours: hours(g), rings: ringsOf(g, seats) })) });
+  const last = finished ? lastOut(ctx, week) : null;
+  const who = guests.findIndex((g) => g.id === last?.id);
+  const words = ctx.config().table.lastOut;
+  const ticket = last && who >= 0 ? { who, title: words.title, time: last.time, note: fill(words.note, { name: nameOf(last.id) }) } : undefined;
+  const job = { week, title, ticket, guests: guests.map((g) => ({ name: nameOf(g.id), hours: hours(g), rings: ringsOf(g, seats) })) };
+  const image = await inTurn(() => draw(job));
   const nearest = pairs.find((p) => guests.some((g) => g.id === p.a) && guests.some((g) => g.id === p.b));
   const night = (g: Guest) => Math.round((100 * g.days.reduce((sum, d) => sum + d.night, 0)) / total(g));
   const text = [
@@ -96,15 +110,16 @@ async function make(ctx: Ctx): Promise<Drawn | null> {
     others.length ? `Also dropped by: ${others.slice(0, OTHERS).map((g) => `<@${g.id}>`).join(" ")}${others.length > OTHERS ? ` and ${others.length - OTHERS} more` : ""}` : "",
     "-# A ring is an hour in voice, the last one still being drawn. Everyone's drink has its own colour. Darker: after midnight. Closer cups: more time together.",
   ];
-  const alt = `${title}. Rings left by everyone's drinks on a paper table, one per hour in voice. ${guests.map((g) => `${nameOf(g.id)}: ${hours(g)}, ${night(g)}% after midnight`).join("; ")}.${nearest ? ` Closest together: ${nameOf(nearest.a)} and ${nameOf(nearest.b)}, ${duration(nearest.seconds)}.` : ""}`;
+  const alt = `${title}.${ticket ? ` By ${nameOf(last!.id)}'s rings lies a small pink slip: ${ticket.title}, ${ticket.time}, ${ticket.note}.` : ""} Rings left by everyone's drinks on a paper table, one per hour in voice. ${guests.map((g) => `${nameOf(g.id)}: ${hours(g)}, ${night(g)}% after midnight`).join("; ")}.${nearest ? ` Closest together: ${nameOf(nearest.a)} and ${nameOf(nearest.b)}, ${duration(nearest.seconds)}.` : ""}`;
   return { image, text: text.filter(Boolean).join("\n"), alt: alt.slice(0, 1024) };
 }
 
-/** The table so far, drawn at most every 10 minutes unless `fresh`; null when nobody has sat down yet. Throws when it can't be drawn. */
-export async function weekTable(ctx: Ctx, options: { fresh?: boolean } = {}): Promise<Drawn | null> {
+/** The table so far, drawn at most every 10 minutes; null when nobody has sat down yet. Throws when it can't be drawn. `finished`: Café Wrapped's, drawn anew, with the last guest's ticket, which /table never shows. */
+export async function weekTable(ctx: Ctx, options: { finished?: boolean } = {}): Promise<Drawn | null> {
+  if (options.finished) return make(ctx, true);
   const now = ctx.now().getTime();
-  if (!options.fresh && made && made.week === weekStart(ctx) && now - made.at < REUSE_MS) return made.table;
-  drawing ??= make(ctx).finally(() => (drawing = null));
+  if (made && made.week === weekStart(ctx) && Math.abs(now - made.at) < REUSE_MS) return made.table;
+  drawing ??= make(ctx, false).finally(() => (drawing = null));
   const table = await drawing;
   if (table) made = { at: now, week: weekStart(ctx), table };
   return table;

@@ -186,7 +186,7 @@ export const wrapped: Feature = {
     const comment = await commentOn(ctx, week);
     const embed = embedOf(week, comment, false);
     // The picture: the week's table, or the scarf where there's no table. Without one, the words go out as they are.
-    const table = c.table.enabled ? await weekTable(ctx, { fresh: true }).catch((err) => void ctx.log(`wrapped: no table: ${(err as Error).message}`)) : null;
+    const table = c.table.enabled ? await weekTable(ctx, { finished: true }).catch((err) => void ctx.log(`wrapped: no table: ${(err as Error).message}`)) : null;
     if (table) embed.setImage("attachment://table.png").addFields({ name: "☕ This week's table", value: table.text.slice(0, 1024) });
     const scarf = !c.table.enabled && c.scarf.enabled ? weekScarf(ctx) : null;
     if (scarf) embed.setImage("attachment://scarf.png").addFields({ name: "🧶 This week's scarf", value: scarf.text.slice(0, 1024) });
