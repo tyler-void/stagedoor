@@ -102,13 +102,24 @@ test("everybody has to be gone from every room all see; the AFK room, the lobby,
   expect(c.ticket()).toBeNull();
 });
 
-test("walking to another room isn't going home, being put in the AFK room is; other servers and an unknown member list say nothing", async () => {
+test("walking to another open room or the lobby isn't going home; being put in the AFK room is, and so is a hidden room, as everyone saw it; other servers and an unknown member list say nothing", async () => {
   const c = cafe();
   c.guild.afkChannelId = "7";
   c.company("ben", at(23, "02:00"));
   await c.go(at(23, "02:00"), "ben", "9");
-  await c.go(at(23, "02:01"), "ben", "10");
+  c.guild.afkChannelId = null;
+  await c.go(at(23, "02:01"), "ben", "7");
   expect(c.ticket()).toBeNull();
+  c.config.voiceRooms = { ...c.config.voiceRooms, lobbyChannelId: "9" };
+  await c.go(at(23, "02:01"), "ben", "9");
+  expect(c.ticket()).toBeNull();
+  c.config.voiceRooms = { ...c.config.voiceRooms, lobbyChannelId: "" };
+  await c.go(at(23, "02:02"), "ben", "10");
+  expect(c.ticket()).toEqual({ id: "ben", time: "02:02" });
+  await c.go(at(23, "02:30"), "ben", null); // leaving the hidden room says nothing
+  expect(c.ticket()).toEqual({ id: "ben", time: "02:02" });
+  c.store.set("table.lastOut", "{}");
+  c.guild.afkChannelId = "7";
   await c.go(at(23, "02:02"), "ben", "9");
   await c.go(at(23, "02:03"), "ben", null, "elsewhere");
   expect(c.ticket()).toBeNull();

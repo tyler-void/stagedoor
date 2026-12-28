@@ -43,8 +43,8 @@ function late(ctx: Ctx, at: number): number {
 /** 08:00 of the morning a night ends on. */
 const morningAfter = (ctx: Ctx, at: number) => at + (14 * 60 - late(ctx, at)) * 60_000;
 
-/** Someone left `roomId` for home. `seated`: everyone else in voice at that moment, bots left out. */
-export async function goneHome(ctx: Ctx, userId: string, roomId: string, seated: { id: string; channelId: string }[]): Promise<void> {
+/** Someone left `roomId`. `seated`: everyone in voice right after that, bots left out; they too, if they only moved. */
+export async function leftRoom(ctx: Ctx, userId: string, roomId: string, seated: { id: string; channelId: string }[]): Promise<void> {
   const c = ctx.config();
   const at = ctx.now().getTime();
   // Read before anything is waited for, if it can be: a room that empties may be deleted at once.
@@ -82,13 +82,14 @@ export const lastOutFeature: Feature = {
     ctx.client.on(Events.VoiceStateUpdate, (before, now) => {
       const guild = ctx.guild();
       if (now.guild.id !== ctx.config().guildId || !on(ctx) || !before.channelId || before.channelId === now.channelId) return;
-      // Walking to another room isn't going home; being put in the AFK room is.
-      if (now.channelId && now.channelId !== guild.afkChannelId) return;
+      // The lobby only passes them on to a room of their own. Any other room not everyone sees counts as gone:
+      // it's what everyone saw, and a missing ticket would tell that they went somewhere hidden.
+      if (now.channelId && now.channelId === ctx.config().voiceRooms.lobbyChannelId) return;
       const bot = (id: string) => Boolean(guild.members.cache.get(id)?.user.bot);
       if (bot(now.id)) return;
       // Who still sits there is read now: a moment later it may be different.
-      const seated = [...guild.voiceStates.cache.values()].flatMap((s) => (s.channelId && s.id !== now.id && !bot(s.id) ? [{ id: s.id, channelId: s.channelId }] : []));
-      void goneHome(ctx, now.id, before.channelId, seated).catch((err) => ctx.log(`lastOut: ${(err as Error).message}`));
+      const seated = [...guild.voiceStates.cache.values()].flatMap((s) => (s.channelId && !bot(s.id) ? [{ id: s.id, channelId: s.channelId }] : []));
+      void leftRoom(ctx, now.id, before.channelId, seated).catch((err) => ctx.log(`lastOut: ${(err as Error).message}`));
     });
   },
 };
