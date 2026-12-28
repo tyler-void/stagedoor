@@ -31,7 +31,7 @@ const say = (store: Store, id: string, channelId: string, content: string, autho
 
 /** Runs /ask and gives back everything that left the bot: what the model read and what was posted. */
 async function ask(s: ReturnType<typeof server>, question: string, channelId = "1", live: string[] = []) {
-  s.ctx.client = { user: { username: "bot" } };
+  s.ctx.client = { user: { id: "the-bot", username: "bot" } };
   for (const m of s.guild.members.cache.values()) m.roles = { cache: { filter: () => ({ sort: () => ({ map: () => [] }) }) } };
   let posted = "";
   const i: any = { user: { id: "ben", username: "ben" }, channelId, channel: { messages: { fetch: async () => new Map(live.map((content, n) => [String(n), { content, embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }])) } }, options: { getString: () => question }, deferReply: async () => {}, reply: async () => {}, editReply: async (r: any) => void (posted = JSON.stringify(r.embeds?.[0]?.toJSON?.() ?? r)) };
@@ -232,7 +232,7 @@ async function chat(s: ReturnType<typeof server>, content: string, over: Record<
   const m: any = {
     id: `m${next++}`, content, guildId: config.guildId, channelId, system: false, embeds: [], createdTimestamp: 1,
     author: { id: over.author ?? "ben", username: "ben", bot: over.bot ?? false }, member: { displayName: "ben" },
-    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", channelId, content: "chatter", embeds: [], author: { id: over.writer ?? "cat", username: "ann" }, member: { displayName: "ann" } }]]) } },
+    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", channelId, createdTimestamp: over.written ?? Date.now(), content: "chatter", embeds: [], author: { id: over.writer ?? "cat", username: "ann" }, member: { displayName: "ann" } }]]) } },
     reference: over.replyTo ? { type: over.forward ? 1 : 0, channelId: over.refChannel ?? channelId, messageId: over.replyTo } : null,
     fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { id: "ann", username: "ann" }, member: { displayName: "ann" } }),
     react: async (e: string) => void reactions.push(e),
@@ -569,12 +569,14 @@ test("what counts as an order: the whole message, with every person and the room
   const bar = { id: "31", name: "🍸 Bar" };
   const tea = { id: "32", name: "Phòng Trà" };
   const orders = (text: string, people = [zit], room = bar) => ordersMove(text, people, room);
-  for (const yes of ["kéo Zit qua Bar", "chú ơi kéo thằng Zit qua bar đi", "Kéo <@21> qua <#31> giùm nha chú", "keo zit vo bar", "kéo zit qua bar".normalize("NFD"), "move Zit to Bar please", "lôi zitzang1905 xuống phòng Bar", "kéo cả đám qua Bar", "move everyone over to Bar"]) expect([yes, orders(yes)]).toEqual([yes, true]);
+  for (const yes of ["kéo Zit qua Bar", "chú ơi kéo thằng Zit qua bar đi", "bảo vệ ơi, kéo Zit qua Bar", "này chú kéo Zit lên Bar", "Kéo <@21> qua <#31> giùm nha chú", "keo zit vo bar", "kéo zit qua bar".normalize("NFD"), "move Zit to Bar please", "lôi zitzang1905 xuống phòng Bar", "kéo cả đám qua Bar", "move everyone over to Bar"]) expect([yes, orders(yes)]).toEqual([yes, true]);
   for (const no of [
     // not told to, or told not to
     "không kéo Zit qua Bar", "ko kéo Zit nữa", "chưa kéo Zit đâu", "khong keo Zit", "không move Zit", "đừng kéo Zit qua Bar", "don't move Zit to Bar", "kéo Zit qua Bar không", "kéo Zit qua Bar chưa",
     // asked, told about, or quoted
     "ai kéo Zit xuống Bar vậy", "hồi nãy ai move Zit?", "why did you pull Zit away?", "kéo Zit qua Bar?", "tao kéo Zit qua Bar rồi", "kéo Zit qua Bar hồi nãy", '"kéo Zit qua Bar"', "nó nói kéo Zit qua Bar", "> kéo Zit qua Bar",
+    // another time, somebody else's word, or crossed out
+    "kéo Zit tối qua Bar", "kéo Zit sáng mai Bar", "chú bảo kéo Zit qua Bar", "nay chú kéo Zit qua Bar", "kéo Zit qua Bar ❌", "~~kéo Zit qua Bar~~", "`kéo Zit qua Bar`", "'kéo Zit qua Bar'", "kéo Zit qua Bar？", "0kéo Zit qua Bar",
     // another meaning
     "chú chuyển khoản cho Zit chưa", "Zit đưa tiền chưa chú", "mọi người chuyển khoản tiền net chưa chú", "đưa menu cho tất cả coi", "send all the news", "send everyone the news", "tối nay ai kéo rank cho cả đám", "đợi Zit qua Bar", "doi Zit qua Bar", "Zit nói chuyện gì vậy",
     // not this person, or not this room
@@ -603,10 +605,13 @@ test("/forget-me: no copy of theirs from the best-brews board, and no earlier an
   expect((await chat(s, `<@${BOT}> hey`, { writer: BOT })).all).not.toContain("chatter");
   s.ctx.config = () => c;
   expect((await chat(s, `<@${BOT}> hey`, { writer: BOT })).all).toContain("chatter");
-  s.store.addAsk({ at: s.ctx.now().getTime() - 1000, channelId: "1", userId: "ben", question: "what did ann say", answer: "ann said her secret" });
+  const [before, after] = [s.ctx.now().getTime() - 1000, s.ctx.now().getTime() + 60_000];
+  s.store.addAsk({ at: before, channelId: "1", userId: "ben", question: "what did ann say", answer: "ann said her secret" });
   expect((await chat(s, `<@${BOT}> and then`)).all).toContain("her secret");
   await barista.command!["forget-me"]!(s.ctx, { user: { id: "ann" }, reply: async () => {} } as any);
   expect((await chat(s, `<@${BOT}> and then`)).all).not.toContain("her secret");
+  expect((await chat(s, `<@${BOT}> hey`, { writer: BOT, written: before })).all).not.toContain("chatter");
+  expect((await chat(s, `<@${BOT}> hey`, { writer: BOT, written: after })).all).toContain("chatter");
   s.store.setOptOut("ann", false);
 });
 

@@ -372,12 +372,12 @@ function seatedNow(ctx: Ctx, hereId: string): { rooms: VoiceBasedChannel[]; seat
 
 /** The parts of an order. The verb keeps its accents, since "đợi Zit qua Bar" only waits for Zit; the rest is folded. */
 const ORDER = {
-  before: new Set("chu oi e nay bao ve giup gium lam on please pls hey".split(" ")),
+  before: new Set("chú chu ơi oi ê này giúp giùm please pls hey".split(" ")),
   verbs: new Set("kéo keo dời chuyển đưa lôi lùa move drag bring put pull send".split(" ")),
   kinds: new Set("thang con dua em ban anh chi ong ba".split(" ")),
   and: new Set("va voi cung and".split(" ")),
   everyone: ["ca dam", "ca bon", "ca lu", "tat ca", "moi nguoi", "everyone", "everybody"],
-  to: new Set("qua sang xuong len vo vao toi ve den to into over in".split(" ")),
+  to: new Set("qua sang xuống xuong lên len vô vo vào vao tới về đến to into over in".split(" ")),
   after: new Set("di gium giup dum nha nhe chu oi voi lien ngay please pls now".split(" ")),
 };
 
@@ -389,10 +389,14 @@ const ORDER = {
  * never end. What this misses only costs a press on a button.
  */
 export function ordersMove(message: string, people: { id: string; names: string[] }[], room: { id: string; name: string }): boolean {
-  if (/[?"“”>]/.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
+  if (/[?？"“”'«»`~>❌🚫⛔]/u.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
   const words = message.normalize("NFC").toLowerCase().replace(/<@!?(\w+)>/g, " user$1 ").replace(/<#(\w+)>/g, " room$1 ").split(/\s+/).filter(Boolean);
-  while (words.length && ORDER.before.has(foldName(words[0]!))) words.shift();
-  if (!ORDER.verbs.has((words.shift() ?? "").replace(/[^\p{L}]/gu, ""))) return false;
+  const bare = (w: string | undefined) => (w ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  if (bare(words[0]) === "bảo" && bare(words[1]) === "vệ") words.splice(0, 2);
+  while (words.length && ORDER.before.has(bare(words[0]))) words.shift();
+  if (!ORDER.verbs.has(bare(words.shift()))) return false;
+  // "tối" and "sáng" would fold to directions: a time of day, not a way.
+  if (words.some((w) => !ORDER.to.has(bare(w)) && ORDER.to.has(foldName(w)))) return false;
   let rest = foldName(words.join(" "));
   /** Takes `part` off the front of the rest, as whole words. */
   const take = (part: string) => {
@@ -551,7 +555,11 @@ function standings(ctx: Ctx): string {
 }
 
 /** Whether this message may go to the model: not from someone who asked to be forgotten, nor the bot's own copy of anyone's words on the best-brews board, which doesn't say whose they are. */
-const mayQuote = (ctx: Ctx, m: Message) => !ctx.store.isOptedOut(m.author.id) && !(m.author.id === ctx.client.user?.id && m.channelId === ctx.config().bestBrews.channelId);
+const mayQuote = (ctx: Ctx, m: Message) => {
+  if (m.author.id !== ctx.client.user?.id) return !ctx.store.isOptedOut(m.author.id);
+  // Nor its answers from before someone was forgotten: they may quote them.
+  return m.channelId !== ctx.config().bestBrews.channelId && m.createdTimestamp >= Number(ctx.store.get(FORGOTTEN) ?? 0);
+};
 
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
