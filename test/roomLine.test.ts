@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { ChannelType } from "discord.js";
 import { parseConfig } from "../bot/config.ts";
 import { lineFor, look, mayWrite, roomLine } from "../bot/features/roomLine.ts";
+import { dice, hash } from "../bot/table.ts";
 import { server } from "./fakeServer.ts";
 
 const MINUTE = 60_000;
@@ -21,7 +22,7 @@ function cafe() {
   const starts = new Map<string, number>();
   const writes: [string, string | null][] = [];
   const asked: any[] = [];
-  const hooks: { put: (id: string, status: string | null, signal?: AbortSignal) => unknown; after: () => void; answer: boolean; events: boolean } = { put: () => {}, after: () => {}, answer: true, events: true };
+  const hooks: { put: (id: string, status: string | null, signal?: AbortSignal) => unknown; after: () => void; queued: boolean; answer: boolean; events: boolean } = { put: () => {}, after: () => {}, queued: false, answer: true, events: true };
   const emit = (event: string, ...d: any[]) => (on[event] ?? []).forEach((f) => f(...d));
   const heard = (id: string, status: string | null) => hooks.events && emit("VOICE_CHANNEL_STATUS_UPDATE", { guild_id: config.guildId, id, status });
   const line = (id: string, status: string | null) => {
@@ -37,11 +38,14 @@ function cafe() {
     ...listen, ws: listen,
     rest: { put: async (path: string, { body, signal }: any) => {
       const id = path.split("/")[2]!;
+      const stopped = () => { if (signal?.aborted) throw new DOMException("This operation was aborted", "AbortError"); };
       await hooks.put(id, body.status, signal);
+      if (hooks.queued) stopped(); // dropped before it went out
       writes.push([id, body.status]);
       line(id, body.status); // the event comes before the answer
       hooks.after();
       await Bun.sleep(0);
+      stopped(); // too late: it has arrived
     } },
   };
   Object.assign(s.ctx, { config: () => config, now: () => new Date(clock), client });
@@ -357,11 +361,14 @@ test("what happened while it was away counts: another evening, a person's line, 
 });
 
 test("everyone leaves while a line is on its way: it's taken back, also when others sit down already", async () => {
-  for (const [others, events] of [[false, true], [true, true], [true, false]]) {
+  for (const [others, second] of [[false, false], [true, false], [false, true], [true, true]]) {
     const c = cafe();
-    c.hooks.events = events!;
     c.go("ben", "9");
     c.order("ben");
+    if (second) {
+      await c.rounds(8);
+      c.order("ben", TEA);
+    }
     c.hooks.put = async (_, status) => {
       if (!status) return;
       c.go("ben", null);
@@ -369,8 +376,7 @@ test("everyone leaves while a line is on its way: it's taken back, also when oth
       if (others) c.go("ann", "9");
     };
     await c.rounds();
-    expect(c.writes.map((w) => w[1] !== null)).toEqual([true, false]);
-    expect(c.lines.has("9")).toBe(false);
+    expect([c.lines.has("9"), c.writes.at(-1)]).toEqual([false, ["9", null]]);
     if (!others) continue;
     c.hooks.put = () => {};
     c.order("ann", TEA);
@@ -379,29 +385,12 @@ test("everyone leaves while a line is on its way: it's taken back, also when oth
   }
 });
 
-test("the same for a later line whose event is late: the next guests get their own", async () => {
-  const c = cafe();
-  c.go("ben", "9");
-  c.order("ben");
-  await c.rounds(8);
-  c.order("ben", TEA);
-  c.hooks.put = async (_, status) => {
-    if (!status) return;
-    c.go("ben", null);
-    c.hooks.events = false;
-  };
-  await c.rounds();
-  expect([c.lines.has("9"), c.writes.at(-1)]).toEqual([false, ["9", null]]);
-});
-
 test("a person who writes while the bot's line waits its turn, or right after it, keeps theirs", async () => {
   const c = cafe();
   c.go("ben", "9");
   c.order("ben");
-  c.hooks.put = async (_, __, signal) => {
-    c.line("9", "leo rank");
-    if (signal?.aborted) throw new Error("This operation was aborted");
-  };
+  c.hooks.queued = true;
+  c.hooks.put = () => c.line("9", "leo rank");
   await c.rounds(9);
   expect([c.lines.get("9"), c.writes.length, c.log]).toEqual(["leo rank", 0, []]);
   c.line("9", null);
@@ -428,6 +417,144 @@ test("a line somebody left under the empty room is theirs; and when no event com
   await deaf.rounds(30);
   expect(deaf.writes).toHaveLength(1);
 });
+
+test("someone wipes the bot's line while its next one waits: that one doesn't go up, and if it did, it's taken back", async () => {
+  for (const queued of [true, false]) {
+    const c = cafe();
+    c.go("ben", "9");
+    c.order("ben");
+    await c.rounds(8);
+    c.order("ben", TEA);
+    c.hooks.queued = queued;
+    c.hooks.put = (_, status) => void (status && c.line("9", null));
+    await c.rounds(9);
+    expect(c.lines.has("9")).toBe(false);
+  }
+});
+
+test("a person's line that comes while the bot takes its own away stays, there and in the next room", async () => {
+  const c = cafe();
+  c.go("ben", "9");
+  c.go("ann", "7");
+  c.order("ben"); c.pass(1); c.order("ann");
+  await c.rounds();
+  c.hooks.queued = true;
+  c.hooks.put = () => { c.line("7", "của tao"); c.line("9", "của tao nữa"); };
+  c.config.roomLine.enabled = false;
+  await c.rounds(9);
+  expect([...c.lines.values()].sort()).toEqual(["của tao", "của tao nữa"]);
+});
+
+test("a line it may no longer take away is said once, and one that failed is tried again for the next people", async () => {
+  const c = cafe();
+  c.go("ann", "10");
+  c.order("ann", COFFEE, "3");
+  await c.rounds();
+  c.guild.channels.cache.get("10").permissionsFor = c.guild.channels.cache.get("9").permissionsFor;
+  c.hooks.put = () => { throw Object.assign(new Error("Missing Permissions"), { code: 50013 }); };
+  await c.rounds(60);
+  expect(c.log).toEqual(["roomLine: couldn't clear a line: Missing Permissions"]);
+  const music = cafe();
+  music.go("bot", "9");
+  music.go("ben", "9");
+  music.order("ben");
+  await music.rounds();
+  let tries = 0;
+  music.hooks.put = () => { if (++tries < 2) throw Object.assign(new Error("503"), { code: 0 }); };
+  music.go("ben", null);
+  await Bun.sleep(1);
+  music.go("ann", "9");
+  music.order("ann", TEA);
+  await music.rounds(9);
+  expect(music.lines.get("9")).toStartWith("1 trà sữa");
+});
+
+test("the same words two evenings in a row are the second evening's own; while Discord fails, taking a line away is tried once a minute", async () => {
+  const c = cafe();
+  c.config.roomLine.text = "{drinks}";
+  for (let evening = 0; evening < 2; evening++) {
+    c.go("ben", "9");
+    c.order("ben");
+    await c.rounds(20);
+    expect(c.lines.get("9")).toBe("1 cà phê sữa đá");
+    c.go("ben", null);
+    c.pass(20 * MINUTE);
+  }
+  expect(c.writes).toHaveLength(2);
+  c.go("bot", "9");
+  c.go("ben", "9");
+  c.order("ben");
+  await c.rounds();
+  c.hooks.put = () => { throw Object.assign(new Error("503"), { code: 0 }); };
+  c.go("ben", null);
+  await c.rounds(30); // five minutes
+  expect(c.log.length).toBeGreaterThanOrEqual(5);
+  expect(c.log.length).toBeLessThanOrEqual(6);
+  c.hooks.put = () => { throw Object.assign(new Error("Missing Access"), { code: 50001 }); };
+  await c.rounds(60);
+  expect(c.log.filter((l) => l.includes("Missing Access"))).toHaveLength(1);
+});
+
+test("in whatever order things happen: no person's line it knew of is touched, and none of its own stays where it doesn't belong", async () => {
+  const wrong: string[] = [];
+  for (let seed = 0; seed < 250; seed++) {
+    const roll = dice(hash(`room line ${seed}`));
+    const c = cafe();
+    const room = "9";
+    if (seed % 2) c.config.roomLine.text = "{drinks}"; // the same words from one evening to the next
+    // Discord a little later each time: a request waits, arrives, its event travels, its answer too.
+    const todo: { t: number; run: () => void }[] = [];
+    let t = 0;
+    let news = 0;
+    const later = (ms: number, run: () => void) => todo.push({ t: t + ms, run });
+    let real: string | null = null;
+    let told: string | null = null;
+    const own = new Set<string>();
+    const change = (status: string | null) => {
+      real = status;
+      news = Math.max(news + 0.001, t + roll() * 900); // events keep their order
+      later(news - t, () => { told = status; c.emit("VOICE_CHANNEL_STATUS_UPDATE", { guild_id: c.config.guildId, id: room, status }); });
+    };
+    c.ctx.client.rest.put = (_: string, { body, signal }: any) =>
+      new Promise((ok, no) => {
+        const abort = () => no(new DOMException("aborted", "AbortError"));
+        if (body.status) own.add(body.status);
+        signal.addEventListener("abort", abort);
+        later(roll() < 0.2 ? roll() * 20_000 : roll() * 600, () => {
+          if (signal.aborted && roll() < 0.8) return;
+          if (!signal.aborted && told !== null && told === real && !own.has(told)) wrong.push(`${seed}: over "${told}"`);
+          change(body.status);
+          later(roll() * 900, () => ok(undefined));
+        });
+      });
+    const people = ["ann", "ben"];
+    const seated = () => people.filter((p) => c.guild.voiceStates.cache.get(p));
+    if (roll() < 0.3) c.go("bot", room);
+    for (let n = 0; n < 40; n++) {
+      later(roll() * 240_000, () => {
+        const who = people[Math.floor(roll() * 2)]!;
+        const what = roll();
+        if (what < 0.4) {
+          c.go(who, c.guild.voiceStates.cache.get(who) ? null : room);
+          if (!c.guild.voiceStates.cache.size && real !== null) { real = null; later(0, () => { told = null; c.emit("VOICE_CHANNEL_STATUS_UPDATE", { guild_id: c.config.guildId, id: room, status: null }); }); }
+        } else if (what < 0.8) c.order(who, roll() < 0.5 ? COFFEE : TEA);
+        else if (seated().length) change(what < 0.9 ? `người ${n}` : null);
+      });
+    }
+    for (let s = 0; s < 600; s += 10) later(s * 1000, () => void look(c.ctx));
+    while (todo.length) {
+      todo.sort((a, b) => a.t - b.t);
+      const next = todo.shift()!;
+      c.pass(Math.max(0, next.t - t));
+      t = Math.max(t, next.t);
+      next.run();
+      await new Promise((done) => setImmediate(done));
+    }
+    const mine = c.kept().tables[room]?.mine ?? [];
+    if (real !== null && own.has(real) && !mine.includes(real)) wrong.push(`${seed}: "${real}" stayed, ${seated().length} people`);
+  }
+  expect(wrong).toEqual([]);
+}, 60_000);
 
 test("cut off from Discord it writes nothing", async () => {
   const c = cafe();
@@ -479,7 +606,7 @@ test("switched off while Discord is having trouble: tried again until the line i
   c.config.roomLine.enabled = false;
   let tries = 0;
   c.hooks.put = () => { if (++tries < 3) throw Object.assign(new Error("503"), { code: 0 }); };
-  await c.rounds(6);
+  await c.rounds(14);
   expect([tries, c.lines.has("9"), c.kept().tables]).toEqual([3, false, {}]);
 });
 
@@ -541,7 +668,7 @@ test("odd things kept from before don't stop it, and what's kept doesn't grow", 
     c.go("ben", null);
     c.pass(40 * MINUTE);
     await c.rounds();
-    expect(c.kept()).toEqual({ tables: {}, lines: {}, starts: {}, held: {}, placed: {} });
+    expect(c.kept()).toEqual({ tables: {}, lines: {}, starts: {}, held: {}, old: {}, placed: {} });
   }
 });
 
