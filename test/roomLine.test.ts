@@ -21,7 +21,7 @@ function cafe() {
   const starts = new Map<string, number>();
   const writes: [string, string | null][] = [];
   const asked: any[] = [];
-  const hooks: { put: (id: string, status: string | null) => unknown; answer: boolean; events: boolean } = { put: () => {}, answer: true, events: true };
+  const hooks: { put: (id: string, status: string | null, signal?: AbortSignal) => unknown; after: () => void; answer: boolean; events: boolean } = { put: () => {}, after: () => {}, answer: true, events: true };
   const emit = (event: string, ...d: any[]) => (on[event] ?? []).forEach((f) => f(...d));
   const heard = (id: string, status: string | null) => hooks.events && emit("VOICE_CHANNEL_STATUS_UPDATE", { guild_id: config.guildId, id, status });
   const line = (id: string, status: string | null) => {
@@ -31,15 +31,16 @@ function cafe() {
   };
   const listen = { on: (event: string, f: any) => void (on[event] ??= []).push(f) };
   const tell = () => emit("CHANNEL_INFO", { guild_id: config.guildId, channels: [...s.guild.channels.cache.keys()].filter((id) => lines.has(id) || starts.has(id)).map((id) => ({ id, status: lines.get(id) ?? null, voice_start_time: starts.get(id) ?? null })) });
-  s.guild.shard = { send: (d: any) => { asked.push(d); if (hooks.answer) tell(); } };
+  s.guild.shard = { status: 0, send: (d: any) => { asked.push(d); if (hooks.answer) tell(); } };
   s.guild.members.me = { id: "bot" };
   const client = {
     ...listen, ws: listen,
-    rest: { put: async (path: string, { body }: any) => {
+    rest: { put: async (path: string, { body, signal }: any) => {
       const id = path.split("/")[2]!;
-      await hooks.put(id, body.status);
+      await hooks.put(id, body.status, signal);
       writes.push([id, body.status]);
       line(id, body.status); // the event comes before the answer
+      hooks.after();
       await Bun.sleep(0);
     } },
   };
@@ -177,6 +178,11 @@ test("a music bot that stays keeps Discord's call going, but not the table: the 
   c.order("ann", TEA);
   await c.rounds();
   expect(c.lines.get("9")).toBe("1 trà sữa, ngồi từ 21h30");
+  c.start(); // Discord still tells the old start
+  c.pass(1);
+  c.order("ann", TEA);
+  await c.rounds(8);
+  expect(c.lines.get("9")).toBe("2 trà sữa, ngồi từ 21h30");
   c.line("9", "nghe nhạc");
   c.go("ann", null);
   await Bun.sleep(1);
@@ -373,6 +379,110 @@ test("everyone leaves while a line is on its way: it's taken back, also when oth
   }
 });
 
+test("the same for a later line whose event is late: the next guests get their own", async () => {
+  const c = cafe();
+  c.go("ben", "9");
+  c.order("ben");
+  await c.rounds(8);
+  c.order("ben", TEA);
+  c.hooks.put = async (_, status) => {
+    if (!status) return;
+    c.go("ben", null);
+    c.hooks.events = false;
+  };
+  await c.rounds();
+  expect([c.lines.has("9"), c.writes.at(-1)]).toEqual([false, ["9", null]]);
+});
+
+test("a person who writes while the bot's line waits its turn, or right after it, keeps theirs", async () => {
+  const c = cafe();
+  c.go("ben", "9");
+  c.order("ben");
+  c.hooks.put = async (_, __, signal) => {
+    c.line("9", "leo rank");
+    if (signal?.aborted) throw new Error("This operation was aborted");
+  };
+  await c.rounds(9);
+  expect([c.lines.get("9"), c.writes.length, c.log]).toEqual(["leo rank", 0, []]);
+  c.line("9", null);
+  c.hooks.put = () => {};
+  c.hooks.after = () => c.line("9", "nghỉ xíu");
+  await c.rounds();
+  c.hooks.after = () => {};
+  c.order("ben", TEA);
+  await c.rounds(9);
+  expect([c.lines.get("9"), c.writes.length]).toEqual(["nghỉ xíu", 1]);
+});
+
+test("a line somebody left under the empty room is theirs; and when no event comes at all, its own isn't written again", async () => {
+  const c = cafe();
+  c.line("9", "phòng này của tao");
+  c.go("ben", "9");
+  c.order("ben");
+  await c.rounds(9);
+  expect(c.writes).toEqual([]);
+  const deaf = cafe();
+  deaf.hooks.events = false;
+  deaf.go("ben", "9");
+  deaf.order("ben");
+  await deaf.rounds(30);
+  expect(deaf.writes).toHaveLength(1);
+});
+
+test("cut off from Discord it writes nothing", async () => {
+  const c = cafe();
+  c.go("ben", "9");
+  c.order("ben");
+  c.guild.shard.status = 5;
+  await c.rounds(3);
+  expect(c.writes).toEqual([]);
+  c.guild.shard.status = 0;
+  await c.rounds();
+  expect(c.writes).toHaveLength(1);
+});
+
+test("a room opened to people who can't read where it was ordered: the line goes; without news the audience is worked out once a minute", async () => {
+  const c = cafe();
+  c.go("ann", "10");
+  c.order("ann", COFFEE, "3");
+  await c.rounds();
+  expect(c.lines.has("10")).toBe(true);
+  let scans = 0;
+  const indexed = c.store.indexedChannels.bind(c.store);
+  c.store.indexedChannels = () => (scans++, indexed());
+  await c.rounds(18);
+  expect(scans).toBeGreaterThan(0);
+  expect(scans).toBeLessThanOrEqual(4);
+  c.guild.channels.cache.get("10").permissionsFor = c.guild.channels.cache.get("9").permissionsFor;
+  await c.rounds(8);
+  expect(c.lines.has("10")).toBe(false);
+  c.order("ann", TEA, "1");
+  await c.rounds(8);
+  expect(c.lines.get("10")).toStartWith("1 trà sữa,");
+});
+
+test("a room that's ignored from now on loses its line", async () => {
+  const c = cafe();
+  c.go("ben", "9");
+  c.order("ben");
+  await c.rounds();
+  c.config.voice.ignoreChannels = ["9"];
+  await c.rounds();
+  expect(c.lines.has("9")).toBe(false);
+});
+
+test("switched off while Discord is having trouble: tried again until the line is gone", async () => {
+  const c = cafe();
+  c.go("ben", "9");
+  c.order("ben");
+  await c.rounds();
+  c.config.roomLine.enabled = false;
+  let tries = 0;
+  c.hooks.put = () => { if (++tries < 3) throw Object.assign(new Error("503"), { code: 0 }); };
+  await c.rounds(6);
+  expect([tries, c.lines.has("9"), c.kept().tables]).toEqual([3, false, {}]);
+});
+
 test("not allowed: said once with the permission's name, and quiet until the room was empty; other trouble is tried again a minute later", async () => {
   const c = cafe();
   c.go("ben", "9");
@@ -431,7 +541,7 @@ test("odd things kept from before don't stop it, and what's kept doesn't grow", 
     c.go("ben", null);
     c.pass(40 * MINUTE);
     await c.rounds();
-    expect(c.kept()).toEqual({ tables: {}, lines: {}, starts: {}, placed: {} });
+    expect(c.kept()).toEqual({ tables: {}, lines: {}, starts: {}, held: {}, placed: {} });
   }
 });
 

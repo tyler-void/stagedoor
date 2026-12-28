@@ -8,7 +8,7 @@
 // emptied room loses its line and start time at once, and coming back a second later starts a new
 // one; a line written to an empty room stays there and greets the next guest.
 
-import { ChannelType, Events, PermissionFlagsBits, type VoiceBasedChannel } from "discord.js";
+import { ChannelType, Events, PermissionFlagsBits, Status, type VoiceBasedChannel } from "discord.js";
 import type { BotConfig } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { fill, hourIn } from "../logic.ts";
@@ -48,6 +48,8 @@ interface State {
   lines: Record<string, string>;
   /** Discord's start of the call in every room that has one, in ms. */
   starts: Record<string, number>;
+  /** The start of a call that only a bot kept going after everyone left: not the next people's. */
+  held: Record<string, number>;
   /** Orders that have landed, and when they were made. */
   placed: Record<string, number>;
 }
@@ -56,15 +58,19 @@ interface State {
 let known = false;
 let askedAt = 0;
 let looking = false;
+/** Writes on their way: stopped when a person writes there first, since Discord may keep one waiting. */
+const going = new Map<string, AbortController>();
+/** What each room's line was last worked out from, and when: that isn't cheap, so not every round without news. */
+const worked = new Map<string, { from: string; at: number }>();
 
 function read(ctx: Ctx): State {
   try {
     const s = JSON.parse(ctx.store.get(KEPT) ?? "null");
-    if (s?.tables && s.lines && s.starts && s.placed) return s;
+    if (s?.tables && s.lines && s.starts && s.held && s.placed) return s;
   } catch {
     // unreadable: every table starts clean
   }
-  return { tables: {}, lines: {}, starts: {}, placed: {} };
+  return { tables: {}, lines: {}, starts: {}, held: {}, placed: {} };
 }
 /** Changes what's kept, in one go: nothing else runs between reading and writing it. */
 function edit<T>(ctx: Ctx, change: (s: State) => T): T {
@@ -138,7 +144,10 @@ function cleared(ctx: Ctx, s: State, roomId: string): boolean {
   const own = s.tables[roomId]?.mine.includes(s.lines[roomId] ?? "") ?? false;
   delete s.tables[roomId];
   const kept = ctx.guild().voiceStates.cache.some((v) => v.channelId === roomId);
-  if (kept) delete s.starts[roomId]; // that call goes on, but the next people's evening starts with them
+  if (kept && s.starts[roomId]) {
+    s.held[roomId] = s.starts[roomId]; // that call goes on, but the next people's evening starts with them
+    delete s.starts[roomId];
+  }
   return own && kept;
 }
 
@@ -155,6 +164,8 @@ function heard(s: State, roomId: string, line: string | null): void {
 
 /** Discord's start of the call in a room. Another one than before: another evening, on a clean table. */
 function started(ctx: Ctx, s: State, roomId: string, start: number | null): void {
+  if (start !== null && s.held[roomId] === start) return;
+  delete s.held[roomId];
   if (start === null) return void delete s.starts[roomId];
   s.starts[roomId] = start;
   const t = s.tables[roomId];
@@ -163,13 +174,27 @@ function started(ctx: Ctx, s: State, roomId: string, start: number | null): void
   else s.tables[roomId] = clean(s, roomId, ctx.now().getTime());
 }
 
-const put = (ctx: Ctx, roomId: string, status: string | null) => ctx.client.rest.put(`/channels/${roomId}/voice-status`, { body: { status }, reason: "what's on the table" });
+const put = (ctx: Ctx, roomId: string, status: string | null, signal?: AbortSignal) => ctx.client.rest.put(`/channels/${roomId}/voice-status`, { body: { status }, reason: "what's on the table", signal });
+/** Nothing to be done about it by trying again: the room is gone, or the bot may not. */
+const final = (code: unknown) => code === 10003 || code === 50013 || code === 50001;
 
-/** Takes a line of the bot's own away. */
-async function wipe(ctx: Ctx, roomId: string): Promise<void> {
+/** Takes a line of the bot's own away; false when it's worth another try. */
+async function wipe(ctx: Ctx, roomId: string): Promise<boolean> {
   // Forgotten first: when the event comes, nobody else has wiped anything.
-  edit(ctx, (s) => void delete s.lines[roomId]);
-  await put(ctx, roomId, null).catch((err) => ctx.guild().channels.cache.has(roomId) && ctx.log(`roomLine: couldn't clear a line: ${(err as Error).message}`));
+  const line = edit(ctx, (s) => {
+    const own = s.lines[roomId];
+    delete s.lines[roomId];
+    return own;
+  });
+  try {
+    await put(ctx, roomId, null);
+    return true;
+  } catch (err) {
+    const { code, message } = err as { code?: number; message: string };
+    if (code !== 10003 && ctx.guild().channels.cache.has(roomId)) ctx.log(`roomLine: couldn't clear a line: ${message}`);
+    if (line) edit(ctx, (s) => void (s.lines[roomId] ??= line));
+    return final(code);
+  }
 }
 
 async function write(ctx: Ctx, roomId: string, text: string): Promise<void> {
@@ -180,13 +205,16 @@ async function write(ctx: Ctx, roomId: string, text: string): Promise<void> {
     t.tried = ctx.now().getTime();
     return { seen: t.seen, line: s.lines[roomId] ?? null };
   });
+  const stop = new AbortController();
+  going.set(roomId, stop);
   try {
-    await put(ctx, roomId, text);
+    await put(ctx, roomId, text, stop.signal);
   } catch (err) {
+    if (stop.signal.aborted) return; // a person was faster
     const { code, message } = err as { code?: number; message: string };
     const room = ctx.guild().channels.cache.get(roomId);
     if (code === 10003 || !room) return; // the room is gone
-    if (code !== 50013 && code !== 50001) return ctx.log(`roomLine: ${message}`);
+    if (!final(code)) return ctx.log(`roomLine: ${message}`);
     const me = ctx.guild().members.me;
     const may = me ? room.permissionsFor(me) : null;
     const missing = (["ViewChannel", "SetVoiceChannelStatus", "ManageChannels"] as const).filter((p) => !may?.has(PermissionFlagsBits[p]));
@@ -196,11 +224,13 @@ async function write(ctx: Ctx, roomId: string, text: string): Promise<void> {
       if (t) t.hush = true;
     });
     return;
+  } finally {
+    if (going.get(roomId) === stop) going.delete(roomId);
   }
   const stray = edit(ctx, (s) => {
     const t = s.tables[roomId];
     if ((s.lines[roomId] ?? null) === sent.line) s.lines[roomId] = text; // no event yet
-    if (t?.seen !== sent.seen) return s.lines[roomId] === text; // everyone left meanwhile: it would greet the next guests
+    if (t?.seen !== sent.seen) return (s.lines[roomId] ?? text) === text; // everyone left meanwhile: it would greet the next guests
     t.wrote = text;
     return false;
   });
@@ -219,15 +249,15 @@ function ask(ctx: Ctx): void {
 export async function look(ctx: Ctx): Promise<void> {
   const c = ctx.config().roomLine;
   if (looking || (!c.enabled && Object.keys(read(ctx).tables).length === 0)) return;
+  // Cut off from Discord, it can't hear what people write.
+  if (ctx.guild().shard.status !== Status.Ready) return;
   if (!known) return ask(ctx);
   looking = true;
   try {
     if (!c.enabled) {
       const s = read(ctx);
-      const own = Object.entries(s.tables).filter(([id, t]) => t.mine.includes(s.lines[id] ?? "")).map(([id]) => id);
-      ctx.store.set(KEPT, JSON.stringify({ ...s, tables: {} }));
-      known = false; // lines aren't followed while it's off
-      for (const id of own) await wipe(ctx, id);
+      for (const [id, t] of Object.entries(s.tables)) if (!t.mine.includes(s.lines[id] ?? "") || (await wipe(ctx, id))) edit(ctx, (now) => void delete now.tables[id]);
+      known = Object.keys(read(ctx).tables).length > 0; // lines aren't followed any longer once all of its own are gone
       return;
     }
     const rooms = new Set(roomsOf(ctx).map((r) => r.id));
@@ -236,15 +266,20 @@ export async function look(ctx: Ctx): Promise<void> {
     const stray = edit(ctx, (s) => {
       const taken = new Set(at.values());
       const left = Object.keys(s.tables).filter((id) => (!taken.has(id) || !rooms.has(id)) && cleared(ctx, s, id));
-      for (const kept of [s.lines, s.starts]) for (const id of Object.keys(kept)) if (!ctx.guild().channels.cache.has(id)) delete kept[id];
+      for (const kept of [s.lines, s.starts, s.held]) for (const id of Object.keys(kept)) if (!ctx.guild().channels.cache.has(id)) delete kept[id];
       for (const [key, when] of Object.entries(s.placed)) if (when < now - 2 * CARRY_MS) delete s.placed[key];
       for (const [userId, roomId] of at) if (rooms.has(roomId)) land(ctx, s, userId, roomId);
       return left;
     });
     for (const id of stray) await wipe(ctx, id);
     await Promise.all(
-      Object.entries(read(ctx).tables).map(async ([id, { cups, hush }]) => {
-        if (hush || cups.length === 0) return;
+      Object.entries(read(ctx).tables).map(async ([id, before]) => {
+        const line = read(ctx).lines[id] ?? null;
+        if (before.hush || before.cups.length === 0 || (line !== null && !before.mine.includes(line)) || (before.tried > 0 && now - before.tried < WRITE_MS)) return;
+        const from = `${before.seen} ${before.cups.length} ${hourIn(ctx.now(), ctx.config().timeZone)} ${line}`;
+        const last = worked.get(id);
+        if (last?.from === from && now - last.at < WRITE_MS) return;
+        worked.set(id, { from, at: now });
         const visible = await loadVisible(ctx, id);
         // Read again: people come, go and write while that loads.
         const s = read(ctx);
@@ -252,6 +287,8 @@ export async function look(ctx: Ctx): Promise<void> {
         if (!t || !known) return;
         const text = lineFor(ctx.config().roomLine, t.cups.filter((cup) => visible.has(cup.channelId)).map((cup) => cup.drink), new Date(t.start ?? t.seen), ctx.now(), ctx.config().timeZone);
         if (text && mayWrite(t, s.lines[id] ?? null, text, ctx.now().getTime())) await write(ctx, id, text);
+        // The room was opened to people who can't read where any of it was ordered. (Nothing visible at all: that couldn't be worked out.)
+        if (!text && visible.size > 0 && !t.hush && t.mine.includes(s.lines[id] ?? "")) await wipe(ctx, id);
       }),
     );
   } finally {
@@ -267,6 +304,7 @@ export const roomLine: Feature = {
     const here = (d: { guild_id: string }) => d.guild_id === ctx.config().guildId;
     known = false;
     askedAt = 0;
+    worked.clear();
 
     ctx.client.on(Events.VoiceStateUpdate, (before, now) => {
       if (now.guild.id !== ctx.config().guildId || before.channelId === now.channelId || !on() || isBot(ctx, now.id)) return;
@@ -285,7 +323,11 @@ export const roomLine: Feature = {
     // discord.js has no events of its own for these; it passes them on by name.
     const raw = ctx.client.ws as unknown as { on(event: string, run: (d: any) => void): void };
     raw.on("VOICE_CHANNEL_STATUS_UPDATE", (d) => {
-      if (here(d) && (on() || known)) edit(ctx, (s) => heard(s, d.id, d.status || null));
+      if (!here(d) || !(on() || known)) return;
+      edit(ctx, (s) => {
+        if (d.status && !s.tables[d.id]?.mine.includes(d.status)) going.get(d.id)?.abort();
+        heard(s, d.id, d.status || null);
+      });
     });
     raw.on("VOICE_CHANNEL_START_TIME_UPDATE", (d) => {
       if (here(d) && on()) edit(ctx, (s) => started(ctx, s, d.id, d.voice_start_time ? d.voice_start_time * 1000 : null));
