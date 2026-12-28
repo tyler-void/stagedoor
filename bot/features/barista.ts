@@ -369,23 +369,61 @@ function seatedNow(ctx: Ctx, hereId: string): { rooms: VoiceBasedChannel[]; seat
   return { rooms, seated };
 }
 
-/** Words that tell someone to move people. Few on purpose, and with their accents: "chuyện" isn't "chuyển". What's missed only costs a press on a button. */
-const MOVE_WORDS = /(?<!\p{L})(kéo|keo|dời|chuyển|đưa|lôi|quăng|ném|tống|dồn|lùa|gom|move|drag|bring|pull|send)(?!\p{L})/iu;
-const DONT_WORDS = /(?<!\p{L})(đừng|dung|khỏi|chớ|cấm|don['’]?t|not|never|stop)(?!\p{L})/iu;
-const EVERYONE = /(^| )(ca dam|ca bon|ca lu|ca phong|tat ca|moi nguoi|everyone|everybody|all)( |$)/;
+/** The parts of an order. The verb keeps its accents, since "đợi Zit qua Bar" only waits for Zit; the rest is folded. */
+const ORDER = {
+  before: new Set("chu oi e nay bao ve giup gium lam on please pls hey".split(" ")),
+  verbs: new Set("kéo keo dời chuyển đưa lôi lùa move drag bring put pull send".split(" ")),
+  kinds: new Set("thang con dua em ban anh chi ong ba".split(" ")),
+  and: new Set("va voi cung and".split(" ")),
+  everyone: ["ca dam", "ca bon", "ca lu", "tat ca", "moi nguoi", "everyone", "everybody"],
+  to: new Set("qua sang xuong len vo vao toi ve den to into over in".split(" ")),
+  after: new Set("di gium giup dum nha nhe chu oi voi lien ngay please pls now".split(" ")),
+};
 
 /**
- * Whether an administrator's own message orders these people moved: it says to move, and names or tags
- * each of them, or plainly means everyone. The model also reads what others wrote, and could take an
- * order from there; so what it says the administrator wants is held against the administrator's words.
+ * Whether an administrator's own message orders exactly this move: "kéo Zit với Niran qua Phòng Trà đi
+ * chú". The model also reads what others wrote, and could take an order from there, so what it says the
+ * administrator wants is held against their words. The whole message must have the shape of an order,
+ * with nothing left over: listing what isn't one ("don't", "who moved", "send everyone the news") would
+ * never end. What this misses only costs a press on a button.
  */
-export function ordersMove(message: string, people: { id: string; names: string[] }[]): boolean {
-  const said = message.normalize("NFC");
-  if (!MOVE_WORDS.test(said) || DONT_WORDS.test(said)) return false;
-  const folded = ` ${foldName(said)} `;
-  if (EVERYONE.test(foldName(said))) return true;
-  return people.every((p) => new RegExp(`<@!?${p.id}>`).test(said) || p.names.some((n) => (foldName(n) ? foldName(n).length >= 2 && folded.includes(` ${foldName(n)} `) : n.trim().length >= 2 && said.includes(n.trim()))));
+export function ordersMove(message: string, people: { id: string; names: string[] }[], room: { id: string; name: string }): boolean {
+  if (/[?"“”>]/.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
+  const words = message.normalize("NFC").toLowerCase().replace(/<@!?(\w+)>/g, " user$1 ").replace(/<#(\w+)>/g, " room$1 ").split(/\s+/).filter(Boolean);
+  while (words.length && ORDER.before.has(foldName(words[0]!))) words.shift();
+  if (!ORDER.verbs.has((words.shift() ?? "").replace(/[^\p{L}]/gu, ""))) return false;
+  let rest = foldName(words.join(" "));
+  /** Takes `part` off the front of the rest, as whole words. */
+  const take = (part: string) => {
+    if (!part || !(rest === part || rest.startsWith(`${part} `))) return false;
+    rest = rest.slice(part.length).trim();
+    return true;
+  };
+  const takeOne = (set: Set<string>) => set.has(rest.split(" ")[0] ?? "") && take(rest.split(" ")[0]!);
+
+  if (!ORDER.everyone.some(take)) {
+    const left = new Map(people.map((p) => [p.id, [`user${p.id.toLowerCase()}`, ...p.names.map(foldName).filter((n) => n.length >= 2).sort((a, b) => b.length - a.length)]]));
+    while (left.size) {
+      const who = () => [...left].find(([, names]) => names.some(take));
+      const hit = who() ?? (takeOne(ORDER.kinds) ? who() : undefined);
+      if (!hit) return false;
+      left.delete(hit[0]);
+      takeOne(ORDER.and);
+    }
+  }
+  if (!takeOne(ORDER.to)) return false;
+  takeOne(ORDER.to); // "over to"
+  const names = [foldName(room.name), foldName(`phong ${room.name}`), `room${room.id.toLowerCase()}`].filter(Boolean);
+  for (;;) {
+    if (names.includes(rest)) return true;
+    const words = rest.split(" ");
+    if (words.length < 2 || !ORDER.after.has(words.pop()!)) return false;
+    rest = words.join(" ");
+  }
 }
+
+/** When someone last used /forget-me: answers from before it may quote them, so no conversation goes on from those. */
+const FORGOTTEN = "asks.from";
 
 /** Moves waiting for the administrator's press. Only in memory: after a restart they're simply asked again. */
 const waiting = new Map<string, { askerId: string; hereId: string; toId: string; ids: string[]; at: number }>();
@@ -446,7 +484,7 @@ async function movePeople(ctx: Ctx, q: Question, input: unknown): Promise<string
   if (names.length > 15) problems.push(`Not done, too many at once: ${names.slice(15).join(", ")}`);
   if (chosen.size === 0) return problems.join("\n") || "Nobody was named.";
   const ids = [...chosen.keys()];
-  if (ordersMove(q.question, [...chosen.values()].map((v) => ({ id: v.id, names: namesOfSeat(v) })))) return [...(await carryOut(ctx, q.userId, q.channelId, to.id, ids)), ...problems].join("\n");
+  if (ordersMove(q.question, [...chosen.values()].map((v) => ({ id: v.id, names: namesOfSeat(v) })), to)) return [...(await carryOut(ctx, q.userId, q.channelId, to.id, ids)), ...problems].join("\n");
 
   if (buttoned.has(q)) return "Nobody moved: a button from this question is already waiting.";
   buttoned.add(q);
@@ -455,7 +493,10 @@ async function movePeople(ctx: Ctx, q: Question, input: unknown): Promise<string
   const key = `${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const say = ctx.config().ai.ask.confirmMove;
   const channel = ctx.guild().channels.cache.get(q.channelId);
-  if (!channel?.isTextBased()) return "Nobody moved: there's no place to ask for a confirmation.";
+  if (!channel?.isTextBased()) {
+    buttoned.delete(q);
+    return "Nobody moved: there's no place to ask for a confirmation.";
+  }
   waiting.set(key, { askerId: q.userId, hereId: q.channelId, toId: to.id, ids, at: now });
   const button = (what: string, label: string, style: ButtonStyle) => new ButtonBuilder().setCustomId(`move:${what}:${key}`).setLabel(label.slice(0, 80)).setStyle(style);
   try {
@@ -466,6 +507,7 @@ async function movePeople(ctx: Ctx, q: Question, input: unknown): Promise<string
     });
   } catch (err) {
     waiting.delete(key);
+    buttoned.delete(q);
     return `Nobody moved: the confirmation couldn't be posted (${(err as Error).message.slice(0, 100)}).`;
   }
   return ["Nobody has moved. Their own message doesn't plainly order this, so a button was posted that only they can press. Say that, briefly, if it matters.", ...problems].join("\n");
@@ -507,6 +549,9 @@ function standings(ctx: Ctx): string {
   ].filter(Boolean).join("\n\n");
 }
 
+/** Whether this message may go to the model: not from someone who asked to be forgotten, nor the bot's own copy of anyone's words on the best-brews board, which doesn't say whose they are. */
+const mayQuote = (ctx: Ctx, m: Message) => !ctx.store.isOptedOut(m.author.id) && !(m.author.id === ctx.client.user?.id && m.channelId === ctx.config().bestBrews.channelId);
+
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
 
@@ -541,7 +586,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
 
   // The conversation so far: this channel's last few questions and answers (2 hours). Their
   // citation numbers belonged to earlier searches, so they're taken out.
-  const earlier = !here ? [] : ctx.store.recentAsks(q.channelId, ctx.now().getTime() - ASK_MEMORY_MS, 6);
+  const earlier = !here ? [] : ctx.store.recentAsks(q.channelId, Math.max(ctx.now().getTime() - ASK_MEMORY_MS, Number(ctx.store.get(FORGOTTEN) ?? 0)), 6);
   const turns = earlier.filter((a) => uncited(a.answer)).flatMap((a) => [
     { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
     { role: "assistant" as const, text: uncited(a.answer) },
@@ -560,7 +605,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
   const recent = live
     ? [...live.values()]
         .reverse()
-        .filter((m) => !ctx.store.isOptedOut(m.author.id) && !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
+        .filter((m) => mayQuote(ctx, m) && !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
         .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
     : [];
   const { text: answer, calls } = await writeWithTools(
@@ -633,7 +678,7 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
     const { answer, sources } = await answerFor(ctx, {
       userId: m.author.id, username: m.author.username, channelId: m.channelId, channel: m.channel, question,
       // Nor is someone quoted who asked to be forgotten.
-      chat: { messageId: m.id, about: about && !ctx.store.isOptedOut(about.author.id) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
+      chat: { messageId: m.id, about: about && mayQuote(ctx, about) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
     });
     const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
     said.add(reply.id);
@@ -705,6 +750,7 @@ export const barista: Feature = {
 
     async "forget-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, true);
+      ctx.store.set(FORGOTTEN, String(ctx.now().getTime()));
       await i.reply({ content: "🧽 Done: the bot forgot your messages and won't keep new ones. /remember-me undoes this.", flags: MessageFlags.Ephemeral });
     },
 

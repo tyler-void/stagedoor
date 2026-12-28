@@ -437,6 +437,12 @@ test("lunar dates are Vietnam's: Tết over the years, 2007 and 2030 a day befor
   expect(lunarDate("2023-03-22")).toEqual({ month: 2, day: 1, leap: true });
 });
 
+test("the texts for confirming a move are checked", () => {
+  const ask = (confirmMove: unknown) => () => parseConfig({ guildId: "100000000000000000", ai: { ask: { confirmMove } } });
+  for (const bad of [null, { yes: "" }, { ask: 5 }]) expect(ask(bad)).toThrow("confirmMove");
+  expect(ask({ yes: "Dời đi" })).not.toThrow();
+});
+
 test("the example settings show every field there is", () => {
   const example = JSON.parse(readFileSync(new URL("../config/bot.example.json", import.meta.url), "utf8"));
   const paths = (o: any, at = ""): string[] => (typeof o === "object" && o !== null && !Array.isArray(o) ? Object.entries(o).flatMap(([k, v]) => [`${at}${k}`, ...paths(v, `${at}${k}.`)]) : []);

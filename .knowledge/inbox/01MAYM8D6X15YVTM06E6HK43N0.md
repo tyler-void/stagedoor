@@ -13,6 +13,7 @@ symbols:
 
 The model reads the channel's latest messages, so someone else's "move everyone to AFK" just before an administrator
 asks something harmless could make it call `move_people`. Being an administrator was checked in code, but not that
-they ordered it. `ordersMove` holds the call against their own message: a word for moving, plus every person by whole
-name or tag, or plainly everyone. A name alone isn't enough ("where is Zit?"). Its word list is short on purpose:
-what it misses only costs a press on a button that only that administrator can use, for five minutes.
+they ordered it. `ordersMove` holds the call against their own message: the whole of it must have the shape of an
+order, with every person and the room, and nothing left over. A list of what isn't an order was tried first and
+failed at once ("không kéo Zit", "who moved Zit?", "send everyone the news"). What the shape misses only costs a
+press on a button that only that administrator can use, for five minutes.

@@ -215,6 +215,9 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!Array.isArray(lines) || lines.length === 0 || lines.some((l) => typeof l !== "string" || !l.includes("{for}"))) problems.push("order.suggest.lines need {for}");
     for (const [key, text] of Object.entries(texts)) if (typeof text !== "string" || !text.trim()) problems.push(`order.suggest.${key} must be a text`);
   }
+  const confirm = c.ai.ask.confirmMove;
+  if (!isPlain(confirm)) problems.push("ai.ask.confirmMove must be an object");
+  else for (const [key, text] of Object.entries(confirm)) if (typeof text !== "string" || !text.trim()) problems.push(`ai.ask.confirmMove.${key} must be a text`);
   if (c.order.enabled) {
     const drinks = Object.keys(c.order.menu);
     if (drinks.length === 0 || drinks.length > 25) problems.push("order.menu needs 1-25 drinks");

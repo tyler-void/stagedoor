@@ -74,13 +74,15 @@ function cardOf(ctx: Ctx, i: Idea, decidedBy?: string) {
   return { content: cut([fill(s.card, { user: `<@${i.by}>`, drink: i.name }), words && who ? fill(words, { user: `<@${who}>`, drink: i.name }) : ""].filter(Boolean).join("\n"), 2000), components: buttons(ctx, i), allowedMentions: { parse: [] as [] } };
 }
 
+let asked = 0;
 /** Has /order list the drinks as they are now; when Discord won't, everyMinute tries again. */
 async function register(ctx: Ctx): Promise<boolean> {
+  const mine = ++asked;
   ctx.store.set(STALE, "1");
   try {
     menuOf(ctx);
     await ctx.refreshCommands?.();
-    ctx.store.set(STALE, "");
+    if (mine === asked) ctx.store.set(STALE, ""); // else a later change is still on its way
     return true;
   } catch (err) {
     ctx.log(`drinks: /order isn't up to date yet: ${(err as Error).message}`);
