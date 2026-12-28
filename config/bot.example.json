@@ -179,6 +179,11 @@
   "scarf": {
     "enabled": true
   },
+  "status": {
+    "enabled": false,
+    "busy": ["🏍️ Đang trông {n} xe", "🔦 {n} đứa đang ngồi trong quán"],
+    "empty": ["😴 Ngủ gật ở cổng", "🚲 Bãi xe trống trơn"]
+  },
   "occasions": {
     "12-24": "Christmas Eve (Noel)",
     "12-25": "Christmas Day",

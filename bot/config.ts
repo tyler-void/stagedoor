@@ -53,6 +53,8 @@ export interface BotConfig {
   table: { enabled: boolean; maxPeople: number; title: string };
   /** /scarf: the week in voice as a knitted scarf; Café Wrapped's picture when there's no table. Needs voice tracking. */
   scarf: { enabled: boolean };
+  /** The bot's own status: a line from `busy` while people are in voice ({n} is how many), else one from `empty`. Another line each hour. */
+  status: { enabled: boolean; busy: string[]; empty: string[] };
   /** Days worth knowing about: "12-24" or "lunar 1-1" to what the day is. Evening topics mention them; the scarf gets a band. */
   occasions: Record<string, string>;
   /** daily-drip's match log, copied next to this bot by the server: Valorant in Wrapped and /ask. */
@@ -100,6 +102,7 @@ const DEFAULTS: BotConfig = {
   nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
   table: { enabled: false, maxPeople: 12, title: "Table 1, week {week}" },
   scarf: { enabled: false },
+  status: { enabled: false, busy: ["☕ {n} in the café"], empty: ["🪑 The café is empty"] },
   occasions: {},
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
@@ -217,6 +220,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
     if (!(c.ai.index.keepDays >= 0) || !(c.ai.index.backfillPerChannel >= 0)) problems.push("ai.index.keepDays and backfillPerChannel must be 0 (no limit) or more");
   }
+  if (c.status.enabled) for (const key of ["busy", "empty"] as const) if (!Array.isArray(c.status[key]) || c.status[key].length === 0 || c.status[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`status.${key} needs at least one line of text`);
   if (c.table.enabled && !(Number.isInteger(c.table.maxPeople) && c.table.maxPeople >= 1 && c.table.maxPeople <= 12)) problems.push("table.maxPeople must be 1 to 12");
   if (!isPlain(c.occasions)) problems.push('occasions must be an object of "12-24" or "lunar 1-1" to a name');
   else for (const [day, name] of Object.entries(c.occasions)) {
