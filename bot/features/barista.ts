@@ -200,26 +200,82 @@ async function backfill(ctx: Ctx) {
   }
 }
 
-/** What the barista knows about itself: name, model, and what it can do here. */
-function selfKnowledge(ctx: Ctx): string {
+/** What a role lets its holders do by hand in Discord, in the order worth saying. */
+const POWERS: [bigint, string][] = [
+  [PermissionFlagsBits.BanMembers, "ban"],
+  [PermissionFlagsBits.KickMembers, "kick"],
+  [PermissionFlagsBits.ModerateMembers, "time people out"],
+  [PermissionFlagsBits.MoveMembers, "move people between voice rooms or out of voice"],
+  [PermissionFlagsBits.MuteMembers, "mute people in voice"],
+  [PermissionFlagsBits.ManageMessages, "delete others' messages"],
+  [PermissionFlagsBits.ManageNicknames, "change others' nicknames"],
+  [PermissionFlagsBits.ManageChannels, "change channels"],
+  [PermissionFlagsBits.ManageRoles, "give roles"],
+  [PermissionFlagsBits.ManageEvents, "run events"],
+];
+
+/** Every role of the server: how one gets it, what its holders may do by hand, and what they may ask of the bot. Read from Discord and the settings, so it stays true. */
+function rolesManual(ctx: Ctx): string {
+  const c = ctx.config();
+  const guild = ctx.guild();
+  return [...guild.roles.cache.values()]
+    .filter((r) => r.id !== guild.id && !r.managed)
+    .sort((a, b) => b.position - a.position)
+    .slice(0, 30)
+    .map((r) => {
+      const rank = c.beans.enabled ? c.beans.ranks.find((x) => x.roleId === r.id) : undefined;
+      const how = rank
+        ? `a café rank, given by you for ${rank.beans} beans in ${c.beans.windowDays} days`
+        : c.customerOfTheDay.enabled && r.id === c.customerOfTheDay.roleId
+          ? "given by you each morning to one of the people active that week; it's an honour, nothing more"
+          : c.gameRoles.enabled && c.gameRoles.roles.some((x) => x.roleId === r.id)
+            ? `picked by oneself in <#${c.gameRoles.channelId}>, to be pinged for that`
+            : "";
+      const admin = r.permissions.has(PermissionFlagsBits.Administrator);
+      const powers = admin ? "may do everything on the server by hand" : POWERS.filter(([p]) => r.permissions.has(p)).map(([, say]) => say).join(", ");
+      return `- ${r.name.replace(/\s+/g, " ")}: ${[how, admin ? powers : powers && `may by hand: ${powers}`, admin && c.ai.ask.enabled ? "may also have you move people between voice rooms" : ""].filter(Boolean).join("; ") || "no special powers"}.`;
+    })
+    .join("\n");
+}
+
+/** What the bot knows about itself: its name, its model, what it does here by itself, on request, for which role, and what it can't. */
+export function selfKnowledge(ctx: Ctx): string {
   const c = ctx.config();
   const since = ctx.store.get("beans.startedAt");
-  const commands = [
-    c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you" : ""} (that's you, answering now)`,
-    c.beans.enabled && "/beans, /leaderboard and /checkin (coffee beans and café ranks from chat and voice time)",
-    c.achievements.enabled && "/achievements (badges like Night Owl and Ride or Die)",
-    c.order.enabled && "/order (a drink from the menu)",
-    c.wrapped.enabled && "/wrapped (Café Wrapped, the weekly recap, also posted on Sunday nights)",
-    c.evening.enabled && "/topic (a conversation starter, also posted each evening)",
-    c.voiceRooms.enabled && "the ➕ voice lobby that opens a voice room of your own",
-    c.gameRoles.enabled && "game ping roles to pick in a channel",
-    c.bestBrews.enabled && `the best-brews board (${c.bestBrews.threshold} ${c.bestBrews.emoji} reactions)`,
-    c.ai.index.enabled && "/forget-me and /remember-me (whether you keep someone's messages)",
+  const nag = c.order.enabled && c.order.nag.enabled;
+  const asked = [
+    c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to your answer" : ""}: talk to you. You can look up old messages in open channels, who sits in which voice room, who ordered what, the leaderboards${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
+    c.order.enabled && "/order: a drink from the menu, for oneself or someone else. You keep the tab",
+    c.beans.enabled && "/checkin: beans once a day, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
+    c.achievements.enabled && "/achievements: badges like Night Owl and Ride or Die",
+    c.table.enabled && "/table: the week in voice as drink rings on one table",
+    c.scarf.enabled && "/scarf: the week in voice as a knitted scarf",
+    c.wrapped.enabled && "/wrapped: the week so far",
+    c.evening.enabled && "/topic: a conversation starter",
+    c.nicknames.enabled && `/${c.nicknames.command} on or off: join or leave the nickname ladder`,
+    c.voiceRooms.enabled && c.voiceRooms.lobbyChannelId && `joining <#${c.voiceRooms.lobbyChannelId}>: a voice room of one's own`,
+    c.gameRoles.enabled && `<#${c.gameRoles.channelId}>: pick games to be pinged for`,
+    c.ai.index.enabled && "/forget-me and /remember-me: whether you keep someone's messages",
   ].filter(Boolean);
+  const alone = [
+    c.voice.enabled && c.beans.enabled && "count voice time and messages into beans, and give the café ranks",
+    nag && `ask whoever sits in voice without a drink to order, in <#${c.order.nag.channelId}>, at most once in ${c.order.nag.againHours} hours each; the "${c.order.nag.quiet}" button there stops it for oneself`,
+    c.nicknames.enabled && `hand out the "${c.nicknames.format.replace("{n}", "1, 2, 3…")}" nicknames every night`,
+    c.customerOfTheDay.enabled && `pick a customer of the day at ${c.customerOfTheDay.hour}:00`,
+    c.evening.enabled && `post a question or poll at ${c.evening.hour}:00 in <#${c.evening.channelId}>`,
+    c.wrapped.enabled && "post Café Wrapped once a week",
+    c.greeter.enabled && "greet newcomers",
+    c.bestBrews.enabled && `copy a message with ${c.bestBrews.threshold} ${c.bestBrews.emoji} to <#${c.bestBrews.channelId}>`,
+  ].filter(Boolean);
+  const list = (items: unknown[]) => items.map((x) => `- ${x}.`).join("\n");
   return [
     `About you: you are ${ctx.client.user?.username ?? "the bot"}, this server's bot, in the role described above.`,
     `Your answers are written by Claude, model ${c.ai.model}, made by Anthropic, called through the API on the server owner's credits. Say so plainly if asked what you are or which model you run.`,
-    `What you can do here: ${commands.join("; ")}.`,
+    `What everyone can have from you:\n${list(asked)}`,
+    alone.length ? `What you do by yourself:\n${list(alone)}` : "",
+    `The server's roles, highest first:\n${rolesManual(ctx)}`,
+    "What you can't do, whoever asks: kick, ban, mute or time anyone out, put anyone out of voice, delete messages, give roles or beans on request, change your own settings, set reminders, speak in voice, or see private rooms and channels from an open one. Send people to someone whose role may do it by hand.",
+    "Asked what you can do, or what someone's role may do, answer from these lists for the person asking (their roles are in their profile), only the few things that matter to the question. Never promise something that isn't here.",
     since ? `You started counting chat and voice activity on ${dayKey(new Date(Number(since)), c.timeZone)}; activity numbers only go back that far. Message search covers older chat history too.` : "",
   ]
     .filter(Boolean)
@@ -343,7 +399,7 @@ function standings(ctx: Ctx): string {
   const c = ctx.config();
   const who = (id: string) => {
     const u = ctx.guild().members.cache.get(id)?.user;
-    return `<@${id}> "${u?.globalName ?? u?.username ?? "someone who left"}"`;
+    return `<@${id}> "${u?.globalName ?? u?.username ?? "someone who left"}"`.replace(/\s+/g, " ");
   };
   const board = (title: string, days: number) => {
     const rows = ctx.store.leaderboard(daysBefore(ctx.now(), c.timeZone, days - 1), 15);
@@ -351,7 +407,7 @@ function standings(ctx: Ctx): string {
   };
   const top = ladderTop(ctx, 10);
   return [
-    board("Leaderboard, last 7 days (most beans first)", 7),
+    board("Leaderboard, last 7 days (in order of beans; for who sat longest, compare the hours)", 7),
     board("Leaderboard, last 30 days", 30),
     top.length ? `Nickname ladder today, best first (a running joke of the server: whoever has the lowest number is the best at what the nickname says):\n${top.map((t) => `- "${t.nick}": ${who(t.userId)}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
@@ -419,7 +475,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     [
       selfKnowledge(ctx),
       "",
-      q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
+      q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character; up to 80 when they ask what you or a role can do. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
       "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the leaderboards and the nickname ladder, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
       "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",

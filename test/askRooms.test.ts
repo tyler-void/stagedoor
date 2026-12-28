@@ -20,7 +20,7 @@ mock.module("../bot/ai.ts", () => ({
     return { text: await call(run), calls: 0 };
   },
 }));
-const { barista, calledWith } = await import("../bot/features/barista.ts");
+const { barista, calledWith, selfKnowledge } = await import("../bot/features/barista.ts");
 const { bestBrews } = await import("../bot/features/bestBrews.ts");
 
 beforeEach(() => {
@@ -469,6 +469,26 @@ test("the leaderboards and today's ladder come with every question", async () =>
   s.store.add("ann", "2026-12-10", { beans: 90, voiceSeconds: 36000 }, "ann");
   s.store.set("nicknames.numbers", JSON.stringify({ ann: 2, ben: 1, gone: 3 }));
   await chat(s, `<@${BOT}> who sat the longest`);
-  expect(message).toContain('last 7 days (most beans first):\n1. <@ben> "ben": 50 beans, 2h 0m in voice, 3 messages\n\nLeaderboard, last 30 days:\n1. <@ann> "ann": 90 beans, 10h 0m in voice');
+  expect(message).toContain('last 7 days (in order of beans; for who sat longest, compare the hours):\n1. <@ben> "ben": 50 beans, 2h 0m in voice, 3 messages\n\nLeaderboard, last 30 days:\n1. <@ann> "ann": 90 beans, 10h 0m in voice');
   expect(message).toMatch(/"handsome 1": <@ben> "ben"\n- "handsome 2": <@ann> "ann"(?!\n- )/);
+});
+
+test("what it can do, by role: from the live roles and settings, and only what's switched on", () => {
+  const s = server();
+  const role = (id: string, name: string, position: number, permissions: bigint[], managed = false) => s.guild.roles.cache.set(id, { id, name, position, managed, permissions: new PermissionsBitField(permissions) });
+  role("g", "@everyone", 0, []);
+  role("o", "Owner", 9, [P.Administrator]);
+  role("w", "Waiter", 5, [P.MoveMembers, P.ManageMessages]);
+  role("r", "Regular", 2, []);
+  role("x", "Some bot", 8, [P.Administrator], true);
+  role("n", "Nobody\nspecial", 1, []);
+  s.ctx.client = { user: { username: "Guard" } };
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, beans: { ...c.beans, enabled: true, windowDays: 30, ranks: [{ name: "Regular", beans: 30, roleId: "r" }] }, order: { ...c.order, enabled: true, nag: { ...c.order.nag, enabled: true, channelId: "77" } } });
+  const text = selfKnowledge(s.ctx);
+  expect(text).toContain("- Owner: may do everything on the server by hand; may also have you move people between voice rooms.\n- Waiter: may by hand: move people between voice rooms or out of voice, delete others' messages.\n- Regular: a café rank, given by you for 30 beans in 30 days.\n- Nobody special: no special powers.");
+  expect(text).not.toMatch(/Some bot|everyone:|\/scarf|Wrapped/);
+  expect(text).toContain("in <#77>, at most once in 3 hours");
+  s.ctx.config = () => c;
+  expect(selfKnowledge(s.ctx)).not.toMatch(/\/order|\/beans|<#77>/);
 });
