@@ -55,24 +55,27 @@ export async function haveAWord(ctx: Ctx, userId: string): Promise<void> {
   const c = ctx.config().order;
   if (!c.enabled || !c.nag.enabled) return;
   const guild = ctx.guild();
-  const seat = guild.voiceStates.cache.get(userId);
-  if (!seat?.channelId || !seat.member || seat.member.user.bot || seat.channelId === guild.afkChannelId) return;
   const now = ctx.now().getTime();
   const since = now - c.nag.againHours * HOUR;
-  if ((toldAt(ctx)[userId] ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId)) return;
-  if (!(await loadMembers(ctx)) || !roomsFrom(guild, c.nag.channelId).some((r) => r.id === seat.channelId)) return;
+  /** The room they sit in without a drink, if there's a word to be had about it now. */
+  const room = (): string | null => {
+    const seat = guild.voiceStates.cache.get(userId);
+    if (!seat?.channelId || !seat.member || seat.member.user.bot || seat.channelId === guild.afkChannelId) return null;
+    return (toldAt(ctx)[userId] ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId) ? null : seat.channelId;
+  };
+  if (!room()) return;
+  // Everything that takes time comes first: meanwhile they may move, order or have been told already,
+  // so it's all checked again after it, with nothing to wait for until the message goes.
+  if (!(await loadMembers(ctx))) return;
+  const visible = c.nag.usual ? await loadVisible(ctx, c.nag.channelId) : new Set<string>();
+  const roomId = room();
+  if (!roomId || !roomsFrom(guild, c.nag.channelId).some((r) => r.id === roomId)) return;
   // Their usual shows in this channel, so it's counted only from orders everyone here could see.
-  let usual: string | null = null;
-  if (c.nag.usual) {
-    const visible = await loadVisible(ctx, c.nag.channelId);
-    usual = usualOf(ctx.store.ordersSince(now - USUAL_MS).filter((o) => visible.has(o.channelId)), userId, Object.keys(menuOf(ctx)));
-  }
-  const told = toldAt(ctx);
-  if ((told[userId] ?? 0) > since) return; // they came in twice, and the other one got here first
+  const usual = c.nag.usual ? usualOf(ctx.store.ordersSince(now - USUAL_MS).filter((o) => visible.has(o.channelId)), userId, Object.keys(menuOf(ctx))) : null;
   const channel = guild.channels.cache.get(c.nag.channelId);
   if (!channel?.isTextBased()) return ctx.log(`tab: channel ${c.nag.channelId} not found`);
-  ctx.store.set(TOLD, JSON.stringify({ ...Object.fromEntries(Object.entries(told).filter(([, at]) => at > since)), [userId]: now }));
-  await channel.send({ content: fill(pick(c.nag.lines) ?? "", { user: `<@${userId}>`, room: `<#${seat.channelId}>` }), components: menuButtons(ctx, usual), allowedMentions: { users: [userId] } });
+  ctx.store.set(TOLD, JSON.stringify({ ...Object.fromEntries(Object.entries(toldAt(ctx)).filter(([, at]) => at > since)), [userId]: now }));
+  await channel.send({ content: fill(pick(c.nag.lines) ?? "", { user: `<@${userId}>`, room: `<#${roomId}>` }), components: menuButtons(ctx, usual), allowedMentions: { users: [userId] } });
 }
 
 /** The tab in words, for the bot's answers: only drinks ordered where everyone who reads the answer can look. */

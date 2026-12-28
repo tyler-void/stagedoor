@@ -127,6 +127,7 @@ test("the usual: three of their own orders, still on the menu, the latest on a t
   expect(usualOf([...tea, ...[4, 5, 6].map((n) => order("Milk", n))], "ben", menu)).toBe("Milk");
   expect(usualOf([...[4, 5, 6].map((n) => order("Milk", n)), ...tea, order("Tea", 0)], "ben", menu)).toBe("Tea"); // more beats later
   expect(usualOf([...tea, ...[4, 5, 6, 7].map((n) => order("Beer", n))], "ben", menu)).toBe("Tea"); // off the menu
+  expect(usualOf([order("Milk", 6), order("Milk", 5), ...[4, 3, 2].map((n) => order("Tea", n)), order("Milk", 1)], "ben", menu)).toBe("Milk"); // newest first, as the store gives them
   expect(usualOf([...tea.slice(1), order("Tea", 9, "ann")], "ben", menu)).toBeNull(); // bought by someone else
   expect(usualOf([...tea.slice(1), order("Tea", 9, "ben", "ann")], "ben", menu)).toBeNull(); // bought for someone else
 });
@@ -153,6 +154,43 @@ test("a regular's usual comes first on the menu, once, and orders like any other
   expect(plain[0]).toEqual(["tab:d:Tea", "Tea", 2]);
   expect((await asked("🔁 {drink}", "3", "Milk")).all).toEqual(plain); // ordered in the staff room
   expect((await asked("🔁 {drink}", "1", "Milk", 31 * 24 * HOUR)).all).toEqual(plain); // too long ago
+  expect((await asked("🔁 {drink}", "1", "Milk", 29 * 24 * HOUR)).all[0]![0]).toBe("tab:d:Milk");
+  expect((await asked("🔁 {drink}", "6", "Milk")).all).toEqual(plain); // whoever joins tomorrow reads this channel, not that one
+  const staff = cafe({ usual: "🔁 {drink}" });
+  staff.config.order.nag.channelId = "3";
+  Object.assign(staff.guild.channels.cache.get("3"), { isTextBased: () => true, send: async (m: any) => void staff.sent.push(m) });
+  for (let n = 1; n <= 3; n++) staff.store.addOrder({ at: clock - n, by: "ben", for: "ben", drink: "Milk", channelId: "3" });
+  clock += 4 * HOUR;
+  staff.sit("ben", "9");
+  await haveAWord(staff.ctx, "ben");
+  expect(staff.sent[0].components[0].toJSON().components[0].custom_id).toBe("tab:d:Milk"); // the channel he speaks in decides, not the room they sit in
+  expect(cafe().config.order.nag.usual).toBe(""); // off by default
   for (const usual of ["🔁 Again", 5]) expect(() => cafe({ usual })).toThrow("order.nag.usual");
 });
 
+test("what changes while the usual is looked up counts: a hidden room, a drink, leave me alone; and two calls at once say it once", async () => {
+  const during = async (change: (c: ReturnType<typeof cafe>) => unknown, calls = 1) => {
+    const c = cafe({ usual: "🔁 {drink}" });
+    c.sit("ben", "9");
+    c.store.indexMessage({ messageId: "1", channelId: "777", authorId: "ann", author: "ann", at: clock, content: "in an archived thread" });
+    let fetches = 0;
+    let done = () => {};
+    const slow = new Promise<void>((r) => (done = r));
+    c.guild.channels.fetch = async () => { fetches++; await slow; throw Object.assign(new Error("busy"), { code: 500 }); };
+    const said = Promise.all(Array.from({ length: calls }, () => haveAWord(c.ctx, "ben")));
+    await Bun.sleep(5);
+    expect(fetches).toBe(calls); // it really is waiting
+    await change(c);
+    done();
+    await said;
+    return c.sent.map((m) => m.content);
+  };
+  expect(await during(() => {})).toEqual(["<@ben> sits in <#9> for free"]);
+  expect(await during(() => {}, 2)).toHaveLength(1);
+  // discord.js changes the seat it handed out, it doesn't make a new one.
+  expect(await during((c) => (c.guild.voiceStates.cache.get("ben").channelId = "10"))).toEqual([]);
+  expect(await during((c) => (c.guild.voiceStates.cache.get("ben").channelId = null))).toEqual([]);
+  expect(await during((c) => (c.guild.voiceStates.cache.get("ben").channelId = "7"))).toEqual(["<@ben> sits in <#7> for free"]);
+  expect(await during((c) => serve(c.ctx, { by: "ben", for: "ben", drink: "Tea", channelId: "1" }))).toEqual([]);
+  expect(await during((c) => c.press("ben", "quiet"))).toEqual([]);
+});
