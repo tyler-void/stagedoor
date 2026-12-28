@@ -21,7 +21,7 @@ type Kept = Record<string, { id: string; at: number }>;
 function keptOf(ctx: Ctx): Kept {
   try {
     const kept = Object.entries(JSON.parse(ctx.store.get(KEPT) ?? "{}") ?? {}) as [string, { id?: unknown; at?: unknown } | null][];
-    return Object.fromEntries(kept.filter(([, k]) => typeof k?.id === "string" && Number.isFinite(k.at))) as Kept;
+    return Object.fromEntries(kept.filter(([, k]) => typeof k?.id === "string" && Number.isInteger(k.at) && Math.abs(k.at as number) < 8.64e15)) as Kept;
   } catch {
     return {};
   }
@@ -43,28 +43,51 @@ function late(ctx: Ctx, at: number): number {
 /** 08:00 of the morning a night ends on. */
 const morningAfter = (ctx: Ctx, at: number) => at + (14 * 60 - late(ctx, at)) * 60_000;
 
+/** The rooms that count: those every reader of Wrapped sees, without the AFK room, the lobby and ignored ones. */
+async function openRooms(ctx: Ctx): Promise<Set<string>> {
+  const c = ctx.config();
+  // Read before anything is waited for, if it can be: a room that empties may be deleted at once.
+  let open = roomsFrom(ctx.guild(), c.wrapped.channelId);
+  if (open.length === 0) {
+    if (!(await loadMembers(ctx))) return new Set();
+    open = roomsFrom(ctx.guild(), c.wrapped.channelId);
+  }
+  const aside = new Set([ctx.guild().afkChannelId, c.voiceRooms.lobbyChannelId, ...c.voice.ignoreChannels]);
+  return new Set(open.map((r) => r.id).filter((id) => !aside.has(id)));
+}
+const isBot = (ctx: Ctx, id: string) => Boolean(ctx.guild().members.cache.get(id)?.user.bot);
+/** Who sits where right now, bots left out. */
+const seats = (ctx: Ctx) => [...ctx.guild().voiceStates.cache.values()].flatMap((s) => (s.channelId && !isBot(ctx, s.id) ? [{ id: s.id, channelId: s.channelId }] : []));
+
 /** Someone left `roomId`. `seated`: everyone in voice right after that, bots left out; they too, if they only moved. */
 export async function leftRoom(ctx: Ctx, userId: string, roomId: string, seated: { id: string; channelId: string }[]): Promise<void> {
   const c = ctx.config();
   const at = ctx.now().getTime();
-  // Read before anything is waited for, if it can be: a room that empties may be deleted at once.
-  let open = roomsFrom(ctx.guild(), c.wrapped.channelId);
-  if (open.length === 0) {
-    if (!(await loadMembers(ctx))) return;
-    open = roomsFrom(ctx.guild(), c.wrapped.channelId);
-  }
-  const aside = new Set([ctx.guild().afkChannelId, c.voiceRooms.lobbyChannelId, ...c.voice.ignoreChannels]);
-  const rooms = new Set(open.map((r) => r.id).filter((id) => !aside.has(id)));
+  const rooms = await openRooms(ctx);
   if (!rooms.has(roomId) || seated.some((s) => rooms.has(s.channelId))) return;
 
   const kept = keptOf(ctx);
   const night = nightOf(ctx, at);
-  const noted = kept[night];
-  // There was company again that same night, after the one noted before: so that one wasn't the last. Meeting the next afternoon doesn't count.
-  if (noted && ctx.store.sessionsSince(noted.at + 1).some((s) => s.userId === userId && s.start < morningAfter(ctx, noted.at))) delete kept[night];
   const hour = hourIn(new Date(at), c.timeZone);
   if ((hour >= 23 || hour < 8) && ctx.store.currentSessionMs(userId, at - COMPANY_MS) > 0) kept[night] = { id: userId, at };
   ctx.store.set(KEPT, JSON.stringify(Object.fromEntries(Object.entries(kept).filter(([, k]) => k.at > at - 8 * 24 * HOUR))));
+}
+
+/**
+ * Once a minute, as voice is counted: people sit together in an open room again before that night's 08:00, so
+ * the one noted before wasn't the last. Looked at directly, not in the record of voice time: that one also has
+ * company in hidden rooms, and a ticket that vanished because of it would tell on them.
+ */
+async function company(ctx: Ctx): Promise<void> {
+  const at = ctx.now().getTime();
+  const night = nightOf(ctx, at);
+  const noted = keptOf(ctx)[night];
+  if (!on(ctx) || !noted || at >= morningAfter(ctx, noted.at)) return;
+  const rooms = await openRooms(ctx);
+  const taken = seats(ctx).map((s) => s.channelId).filter((id) => rooms.has(id));
+  if (new Set(taken).size === taken.length) return;
+  const { [night]: _, ...rest } = keptOf(ctx);
+  ctx.store.set(KEPT, JSON.stringify(rest));
 }
 
 /** Whose ticket lies on the table of the week that began on `firstDay`, and the time on it: the latest hour of its nights. */
@@ -85,11 +108,11 @@ export const lastOutFeature: Feature = {
       // The lobby only passes them on to a room of their own. Any other room not everyone sees counts as gone:
       // it's what everyone saw, and a missing ticket would tell that they went somewhere hidden.
       if (now.channelId && now.channelId === ctx.config().voiceRooms.lobbyChannelId) return;
-      const bot = (id: string) => Boolean(guild.members.cache.get(id)?.user.bot);
-      if (bot(now.id)) return;
+      if (isBot(ctx, now.id)) return;
       // Who still sits there is read now: a moment later it may be different.
-      const seated = [...guild.voiceStates.cache.values()].flatMap((s) => (s.channelId && !bot(s.id) ? [{ id: s.id, channelId: s.channelId }] : []));
-      void leftRoom(ctx, now.id, before.channelId, seated).catch((err) => ctx.log(`lastOut: ${(err as Error).message}`));
+      void leftRoom(ctx, now.id, before.channelId, seats(ctx)).catch((err) => ctx.log(`lastOut: ${(err as Error).message}`));
     });
   },
+
+  everyMinute: company,
 };

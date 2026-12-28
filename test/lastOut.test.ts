@@ -44,7 +44,11 @@ function cafe() {
     await go(when - MINUTE, first, null);
     await go(when, last, null);
   };
-  return { ...s, config, go, company, evening, start, ticket: () => lastOut(s.ctx, WEEK), set: (t: number) => (clock = t) };
+  /** The minutes go by; nobody moves. */
+  const minutes = async (from: number, to: number) => {
+    for (clock = from; clock <= to; clock += MINUTE) await lastOutFeature.everyMinute!(s.ctx);
+  };
+  return { ...s, config, go, minutes, company, evening, start, ticket: () => lastOut(s.ctx, WEEK), set: (t: number) => (clock = t) };
 }
 
 test("the latest hour of the week's nights wins, counted from the evening: 04:12 beats 23:50, in either order", async () => {
@@ -149,18 +153,38 @@ test("who fell asleep alone isn't the last guest, and neither is who left before
   await c.go(at(23, "04:00"), "ann", "9");
   await c.go(at(23, "04:10"), "ann", null);
   expect(c.ticket()).toEqual({ id: "ben", time: "03:29" });
-  // Company again, that ends after the night, or with one of them asleep: nobody was last.
+  // Sitting apart isn't company, nor is a bot, nor who sits in a hidden room.
+  await c.go(at(23, "04:20"), "ann", "9");
+  await c.go(at(23, "04:20"), "ben", "7");
+  await c.go(at(23, "04:20"), "bot", "9");
+  await c.minutes(at(23, "04:20"), at(23, "04:25"));
+  await c.go(at(23, "04:26"), "ben", null);
+  await c.go(at(23, "04:27"), "ann", null);
+  expect(c.ticket()).toEqual({ id: "ben", time: "03:29" });
+  // Together again, even if it ends after the night: nobody was last.
   await c.go(at(23, "05:00"), "ann", "9");
-  c.company("ann", at(23, "09:00"), at(23, "05:00"));
+  await c.go(at(23, "05:00"), "ben", "9");
+  await c.minutes(at(23, "05:01"), at(23, "05:02"));
+  expect(c.ticket()).toBeNull();
   await c.go(at(23, "09:01"), "ann", null);
+  await c.go(at(23, "09:01"), "ben", null);
   expect(c.ticket()).toBeNull();
 });
 
 test("meeting again the next afternoon doesn't take the night's ticket away; the next evening has its own", async () => {
   const c = cafe();
   await c.evening("ann", "ben", at(23, "04:12"));
-  await c.go(at(23, "14:00"), "ann", "9");
-  c.company("ann", at(23, "15:00"), at(23, "14:00"));
+  for (const [from, to] of [["07:59", "07:59"], ["08:00", "08:30"], ["14:00", "15:00"]] as const) {
+    const early = from === "07:59";
+    for (const id of ["ann", "ben"]) await c.go(at(23, from), id, "9");
+    c.company("ann", at(23, to), at(23, from));
+    if (early) c.store.set("spare", c.store.get("table.lastOut")!);
+    await c.minutes(at(23, from), at(23, to));
+    expect(c.ticket()).toEqual(early ? null : { id: "ben", time: "04:12" });
+    if (early) c.store.set("table.lastOut", c.store.get("spare")!);
+    c.guild.voiceStates.cache.clear();
+  }
+  await c.go(at(23, "15:00"), "ann", "9");
   await c.go(at(23, "15:01"), "ann", null);
   expect(c.ticket()).toEqual({ id: "ben", time: "04:12" });
   await c.go(at(23, "18:30"), "ann", "9");
@@ -169,6 +193,24 @@ test("meeting again the next afternoon doesn't take the night's ticket away; the
   expect(c.ticket()).toEqual({ id: "ben", time: "04:12" });
   await c.evening("ann", "ben", at(27, "23:10")); // the first night is kept all week
   expect(c.ticket()).toEqual({ id: "ben", time: "04:12" });
+});
+
+test("company in a hidden room changes nothing, whenever it comes to light", async () => {
+  const c = cafe();
+  await c.evening("ann", "ben", at(22, "23:10"));
+  for (const id of ["ann", "ben"]) await c.go(at(24, "01:00"), id, "9");
+  for (const id of ["ann", "ben"]) c.company(id, at(24, "02:00"), at(24, "01:00"));
+  await c.go(at(24, "02:01"), "ann", "10");
+  await c.go(at(24, "02:02"), "ben", "10"); // both go on in a hidden room
+  await c.minutes(at(24, "02:03"), at(24, "03:00"));
+  for (const id of ["ann", "ben"]) c.company(id, at(24, "03:00"), at(24, "02:02"));
+  for (const id of ["ann", "ben"]) await c.go(at(24, "03:01"), id, null);
+  expect(c.ticket()).toEqual({ id: "ben", time: "02:02" });
+  await c.go(at(24, "05:00"), "ann", "9"); // drops by alone
+  await c.go(at(24, "05:05"), "ann", null);
+  expect(c.ticket()).toEqual({ id: "ben", time: "02:02" });
+  await c.evening("ann", "ben", at(24, "15:01"));
+  expect(c.ticket()).toEqual({ id: "ben", time: "02:02" });
 });
 
 test("a room that's deleted the moment it empties still counts", async () => {
@@ -184,7 +226,7 @@ test("a room that's deleted the moment it empties still counts", async () => {
 
 test("a broken note costs a ticket at most", async () => {
   const c = cafe();
-  for (const odd of ["{", "null", "[]", '{"2026-12-22":null}', '{"2026-12-22":{"id":5,"at":"x"}}']) {
+  for (const odd of ["{", "null", "[]", '{"2026-12-22":null}', '{"2026-12-22":{"id":5,"at":1}}', '{"2026-12-22":{"id":"ben","at":"x"}}', '{"2026-12-22":{"id":"ben","at":1e300}}']) {
     c.store.set("table.lastOut", odd);
     expect(c.ticket()).toBeNull();
     await c.evening("ann", "ben", at(22, "23:50"));
@@ -248,6 +290,10 @@ test("/table and Wrapped at the same moment: one drawing after the other, each i
     c.set(at(26, "12:00"));
     const [plain, last] = await Promise.all([weekTable(c.ctx), weekTable(c.ctx, { finished: true })]);
     expect([most, plain!.alt.includes("04:12"), last!.alt.includes("04:12")]).toEqual([1, false, true]);
+    // One that fails doesn't hold up the next.
+    spawn.mockImplementationOnce((() => { throw new Error("no paper"); }) as any);
+    await expect(weekTable(c.ctx, { finished: true })).rejects.toThrow("no paper");
+    expect(await weekTable(c.ctx, { finished: true })).not.toBeNull();
   } finally {
     spawn.mockRestore();
   }
