@@ -17,6 +17,16 @@ const COMPANY_MS = 30 * 60_000;
 const KEPT = "table.lastOut";
 type Kept = Record<string, { id: string; at: number }>;
 
+/** What was noted, without anything that makes no sense: a broken note may cost a ticket, never the table. */
+function keptOf(ctx: Ctx): Kept {
+  try {
+    const kept = Object.entries(JSON.parse(ctx.store.get(KEPT) ?? "{}") ?? {}) as [string, { id?: unknown; at?: unknown } | null][];
+    return Object.fromEntries(kept.filter(([, k]) => typeof k?.id === "string" && Number.isFinite(k.at))) as Kept;
+  } catch {
+    return {};
+  }
+}
+
 const on = (ctx: Ctx) => {
   const c = ctx.config();
   return c.voice.enabled && c.wrapped.enabled && c.table.enabled && c.table.lastOut.enabled;
@@ -25,22 +35,35 @@ const on = (ctx: Ctx) => {
 const nightOf = (ctx: Ctx, at: number) => dayKey(new Date(at - 18 * HOUR), ctx.config().timeZone);
 const clock = (ctx: Ctx, at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: ctx.config().timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
 
+/** Minutes since 18:00: the later in the night, the more. */
+function late(ctx: Ctx, at: number): number {
+  const [h, m] = clock(ctx, at).split(":").map(Number) as [number, number];
+  return (h * 60 + m + 6 * 60) % (24 * 60);
+}
+/** 08:00 of the morning a night ends on. */
+const morningAfter = (ctx: Ctx, at: number) => at + (14 * 60 - late(ctx, at)) * 60_000;
+
 /** Someone left `roomId` for home. `seated`: everyone else in voice at that moment, bots left out. */
 export async function goneHome(ctx: Ctx, userId: string, roomId: string, seated: { id: string; channelId: string }[]): Promise<void> {
   const c = ctx.config();
   const at = ctx.now().getTime();
-  if (!(await loadMembers(ctx))) return;
+  // Read before anything is waited for, if it can be: a room that empties may be deleted at once.
+  let open = roomsFrom(ctx.guild(), c.wrapped.channelId);
+  if (open.length === 0) {
+    if (!(await loadMembers(ctx))) return;
+    open = roomsFrom(ctx.guild(), c.wrapped.channelId);
+  }
   const aside = new Set([ctx.guild().afkChannelId, c.voiceRooms.lobbyChannelId, ...c.voice.ignoreChannels]);
-  const rooms = new Set(roomsFrom(ctx.guild(), c.wrapped.channelId).map((r) => r.id).filter((id) => !aside.has(id)));
+  const rooms = new Set(open.map((r) => r.id).filter((id) => !aside.has(id)));
   if (!rooms.has(roomId) || seated.some((s) => rooms.has(s.channelId))) return;
 
-  const kept: Kept = JSON.parse(ctx.store.get(KEPT) ?? "{}");
+  const kept = keptOf(ctx);
   const night = nightOf(ctx, at);
-  const companySince = (since: number) => ctx.store.currentSessionMs(userId, since) > 0;
-  // There was company again after the one noted before: so that one wasn't the last.
-  if (kept[night] && companySince(kept[night].at + 1)) delete kept[night];
+  const noted = kept[night];
+  // There was company again that same night, after the one noted before: so that one wasn't the last. Meeting the next afternoon doesn't count.
+  if (noted && ctx.store.sessionsSince(noted.at + 1).some((s) => s.userId === userId && s.start < morningAfter(ctx, noted.at))) delete kept[night];
   const hour = hourIn(new Date(at), c.timeZone);
-  if ((hour >= 23 || hour < 8) && companySince(at - COMPANY_MS)) kept[night] = { id: userId, at };
+  if ((hour >= 23 || hour < 8) && ctx.store.currentSessionMs(userId, at - COMPANY_MS) > 0) kept[night] = { id: userId, at };
   ctx.store.set(KEPT, JSON.stringify(Object.fromEntries(Object.entries(kept).filter(([, k]) => k.at > at - 8 * 24 * HOUR))));
 }
 
@@ -48,12 +71,7 @@ export async function goneHome(ctx: Ctx, userId: string, roomId: string, seated:
 export function lastOut(ctx: Ctx, firstDay: string): { id: string; time: string } | null {
   if (!on(ctx)) return null;
   const { timeZone } = ctx.config();
-  const kept: Kept = JSON.parse(ctx.store.get(KEPT) ?? "{}");
-  const late = (at: number) => {
-    const [h, m] = clock(ctx, at).split(":").map(Number) as [number, number];
-    return (h * 60 + m + 6 * 60) % (24 * 60); // minutes since 18:00
-  };
-  const [last] = Object.values(kept).filter((k) => dayKey(new Date(k.at), timeZone) >= firstDay).sort((a, b) => late(b.at) - late(a.at) || b.at - a.at);
+  const [last] = Object.values(keptOf(ctx)).filter((k) => dayKey(new Date(k.at), timeZone) >= firstDay).sort((a, b) => late(ctx, b.at) - late(ctx, a.at) || b.at - a.at);
   return last && !quiet(ctx).has(last.id) ? { id: last.id, time: clock(ctx, last.at) } : null;
 }
 

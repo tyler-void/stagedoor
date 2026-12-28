@@ -65,6 +65,14 @@ function setTable(ctx: Ctx): { week: string; guests: Guest[]; others: Guest[]; p
 const total = (g: Guest) => g.days.reduce((sum, d) => sum + d.seconds, 0);
 const hours = (g: Guest) => (total(g) < 3600 ? `${Math.round(total(g) / 60)}m` : `${Math.floor(total(g) / 3600)}h`);
 
+/** One drawing at a time: each takes about 150 MB, and the bot's container has 256. */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const mine = turn.then(run);
+  turn = mine.catch(() => {});
+  return mine;
+}
+
 async function draw(job: Job): Promise<Uint8Array> {
   const child = Bun.spawn([process.execPath, new URL("../drawTable.ts", import.meta.url).pathname], {
     stdin: new Blob([JSON.stringify(job)]),
@@ -93,7 +101,8 @@ async function make(ctx: Ctx, finished: boolean): Promise<Drawn | null> {
   const who = guests.findIndex((g) => g.id === last?.id);
   const words = ctx.config().table.lastOut;
   const ticket = last && who >= 0 ? { who, title: words.title, time: last.time, note: fill(words.note, { name: nameOf(last.id) }) } : undefined;
-  const image = await draw({ week, title, ticket, guests: guests.map((g) => ({ name: nameOf(g.id), hours: hours(g), rings: ringsOf(g, seats) })) });
+  const job = { week, title, ticket, guests: guests.map((g) => ({ name: nameOf(g.id), hours: hours(g), rings: ringsOf(g, seats) })) };
+  const image = await inTurn(() => draw(job));
   const nearest = pairs.find((p) => guests.some((g) => g.id === p.a) && guests.some((g) => g.id === p.b));
   const night = (g: Guest) => Math.round((100 * g.days.reduce((sum, d) => sum + d.night, 0)) / total(g));
   const text = [
@@ -109,7 +118,7 @@ async function make(ctx: Ctx, finished: boolean): Promise<Drawn | null> {
 export async function weekTable(ctx: Ctx, options: { finished?: boolean } = {}): Promise<Drawn | null> {
   if (options.finished) return make(ctx, true);
   const now = ctx.now().getTime();
-  if (made && made.week === weekStart(ctx) && now - made.at < REUSE_MS) return made.table;
+  if (made && made.week === weekStart(ctx) && Math.abs(now - made.at) < REUSE_MS) return made.table;
   drawing ??= make(ctx, false).finally(() => (drawing = null));
   const table = await drawing;
   if (table) made = { at: now, week: weekStart(ctx), table };

@@ -269,7 +269,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
   if (c.status.enabled) for (const key of ["busy", "empty"] as const) if (!Array.isArray(c.status[key]) || c.status[key].length === 0 || c.status[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`status.${key} needs at least one line of text`);
   if (c.table.enabled && !(Number.isInteger(c.table.maxPeople) && c.table.maxPeople >= 1 && c.table.maxPeople <= 12)) problems.push("table.maxPeople must be 1 to 12");
   if (!isPlain(c.table.lastOut)) problems.push("table.lastOut must be an object");
-  else for (const key of ["title", "note"] as const) if (typeof c.table.lastOut[key] !== "string" || !c.table.lastOut[key].trim()) problems.push(`table.lastOut.${key} must be a text`);
+  else for (const key of ["title", "note"] as const) if (typeof c.table.lastOut[key] !== "string" || !c.table.lastOut[key].trim() || c.table.lastOut[key].length > 60 || /\p{Cc}/u.test(c.table.lastOut[key])) problems.push(`table.lastOut.${key} must be one line of text, at most 60 characters`);
   if (!isPlain(c.occasions)) problems.push('occasions must be an object of "12-24" or "lunar 1-1" to a name');
   else for (const [day, name] of Object.entries(c.occasions)) {
     if (!/^(\d\d-\d\d|lunar \d{1,2}-\d{1,2})$/.test(day)) problems.push(`occasions["${day}"]: write days as "12-24" or "lunar 1-1"`);

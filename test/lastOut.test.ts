@@ -33,7 +33,9 @@ function cafe() {
     await Bun.sleep(1);
   };
   /** Voice counted for them until then: they had company. */
-  const company = (id: string, until: number) => void s.store.extendSession(id, until);
+  const company = (id: string, until: number, from = until) => {
+    for (let t = from; t <= until; t += 2 * MINUTE) s.store.extendSession(id, t);
+  };
   /** Two people sit down in a room and leave it one after the other, the second at `when`. */
   const evening = async (first: string, last: string, when: number, room = "9") => {
     await go(when - 60 * MINUTE, first, room);
@@ -131,15 +133,52 @@ test("who fell asleep alone isn't the last guest, and neither is who left before
   c.set(at(23, "03:29"));
   await c.go(at(23, "03:29"), "ben", null);
   expect(c.ticket()).toEqual({ id: "ben", time: "03:29" });
-  // Dropping by alone afterwards changes nothing.
+  // Dropping by alone afterwards changes nothing, whatever company others have elsewhere.
+  c.company("bot", at(23, "04:05"), at(23, "03:40"));
   await c.go(at(23, "04:00"), "ann", "9");
   await c.go(at(23, "04:10"), "ann", null);
   expect(c.ticket()).toEqual({ id: "ben", time: "03:29" });
   // Company again, that ends after the night, or with one of them asleep: nobody was last.
   await c.go(at(23, "05:00"), "ann", "9");
-  c.company("ann", at(23, "09:00"));
+  c.company("ann", at(23, "09:00"), at(23, "05:00"));
   await c.go(at(23, "09:01"), "ann", null);
   expect(c.ticket()).toBeNull();
+});
+
+test("meeting again the next afternoon doesn't take the night's ticket away; the next evening has its own", async () => {
+  const c = cafe();
+  await c.evening("ann", "ben", at(23, "04:12"));
+  await c.go(at(23, "14:00"), "ann", "9");
+  c.company("ann", at(23, "15:00"), at(23, "14:00"));
+  await c.go(at(23, "15:01"), "ann", null);
+  expect(c.ticket()).toEqual({ id: "ben", time: "04:12" });
+  await c.go(at(23, "18:30"), "ann", "9");
+  c.company("ann", at(23, "19:30"), at(23, "18:30"));
+  await c.go(at(23, "19:31"), "ann", null);
+  expect(c.ticket()).toEqual({ id: "ben", time: "04:12" });
+  await c.evening("ann", "ben", at(27, "23:10")); // the first night is kept all week
+  expect(c.ticket()).toEqual({ id: "ben", time: "04:12" });
+});
+
+test("a room that's deleted the moment it empties still counts", async () => {
+  const c = cafe();
+  await c.evening("ann", "ben", at(22, "23:10")); // the member list is here now
+  c.company("ben", at(23, "02:00"));
+  await c.go(at(23, "02:00"), "ben", "9");
+  const gone = c.go(at(23, "02:01"), "ben", null);
+  c.guild.channels.cache.delete("9");
+  await gone;
+  expect(c.ticket()).toEqual({ id: "ben", time: "02:01" });
+});
+
+test("a broken note costs a ticket at most", async () => {
+  const c = cafe();
+  for (const odd of ["{", "null", "[]", '{"2026-12-22":null}', '{"2026-12-22":{"id":5,"at":"x"}}']) {
+    c.store.set("table.lastOut", odd);
+    expect(c.ticket()).toBeNull();
+    await c.evening("ann", "ben", at(22, "23:50"));
+    expect(c.ticket()).toEqual({ id: "ben", time: "23:50" });
+  }
 });
 
 test("a restart in between: what was noted is kept, and the evening goes on", async () => {
@@ -184,6 +223,25 @@ test("only on Wrapped's table: in the picture and in its description; not for wh
   }
 });
 
+test("/table and Wrapped at the same moment: one drawing after the other, each its own picture", async () => {
+  const c = cafe();
+  for (const id of ["ann", "ben"]) c.store.add(id, "2026-12-22", { voiceSeconds: 3 * 3600 });
+  await c.evening("ann", "ben", at(23, "04:12"));
+  let running = 0;
+  let most = 0;
+  const spawn = spyOn(Bun, "spawn").mockImplementation((() => {
+    most = Math.max(most, ++running);
+    return { stdout: new Blob(["png"]).stream(), stderr: new Blob([""]).stream(), exited: Bun.sleep(5).then(() => (running--, 0)) };
+  }) as any);
+  try {
+    c.set(at(26, "12:00"));
+    const [plain, last] = await Promise.all([weekTable(c.ctx), weekTable(c.ctx, { finished: true })]);
+    expect([most, plain!.alt.includes("04:12"), last!.alt.includes("04:12")]).toEqual([1, false, true]);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
 test("the slip lies by its owner's rings, on the page, never on a name or the title, on any table", () => {
   let far = 0;
   for (let n = 0; n < 40; n++) {
@@ -216,5 +274,5 @@ test("the ticket is really drawn, long words and all, and only when there is one
 test("off by default, and its words are checked", () => {
   const read = (table: object) => parseConfig({ guildId: "100000000000000000", table });
   expect(read({ enabled: true }).table.lastOut.enabled).toBe(false);
-  for (const bad of [null, { title: "" }, { note: 5 }]) expect(() => read({ enabled: true, lastOut: bad })).toThrow("table.lastOut");
+  for (const bad of [null, { title: "" }, { note: 5 }, { title: "x".repeat(61) }, { note: "a\u0007" }]) expect(() => read({ enabled: true, lastOut: bad })).toThrow("table.lastOut");
 });
