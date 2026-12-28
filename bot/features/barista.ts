@@ -7,7 +7,7 @@
 
 import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, PermissionFlagsBits, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
-import { ASK_TOOLS, findMember, line, MOVE_TOOL, namesOf, Refs, runAskTool } from "../askTools.ts";
+import { ASK_TOOLS, line, MOVE_TOOL, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
@@ -302,28 +302,38 @@ async function movePeople(ctx: Ctx, askerId: string, hereId: string, input: unkn
   const { who = [], room = "" } = (input ?? {}) as { who?: string[]; room?: string };
   const guild = ctx.guild();
   const rooms = roomsFrom(guild, hereId).filter((c) => channelAllowed(ctx, c));
+  // Names must match as a whole: a near miss would move somebody else.
+  const same = (a: string | null | undefined, b: string) => Boolean(a) && (a!.trim().toLowerCase() === b.trim().toLowerCase() || (foldName(b) !== "" && foldName(a!) === foldName(b)));
   const id = room.match(/^<#(\d+)>$/)?.[1];
-  const wanted = foldName(room);
-  const named = rooms.filter((r) => (id ? r.id === id : foldName(r.name) === wanted));
-  const found = named.length || id ? named : rooms.filter((r) => wanted.length >= 2 && foldName(r.name).includes(wanted));
+  const named = rooms.filter((r) => (id ? r.id === id : same(r.name, room)));
+  const found = named.length || id ? named : rooms.filter((r) => foldName(room).length >= 2 && foldName(r.name).includes(foldName(room)));
   if (found.length !== 1) return found.length ? `Which one: ${found.map((r) => r.name).join(", ")}?` : "No such room in the list.";
   const to = found[0] as (typeof found)[number];
+  const seated = [...guild.voiceStates.cache.values()].filter((v) => v.member && !v.member.user.bot && rooms.some((r) => r.id === v.channelId));
   const done: string[] = [];
-  for (const name of [...new Set(who)].slice(0, 15)) {
+  const names = [...new Set(who)];
+  for (const name of names.slice(0, 15)) {
+    const tag = name.match(/^<@!?(\d+)>$/)?.[1];
+    const plain = name.replace(/^@/, "");
+    const hits = seated.filter((v) => (tag ? v.id === tag : [v.member!.displayName, v.member!.nickname, v.member!.user.globalName, v.member!.user.username].some((n) => same(n, plain))));
+    const seat = hits[0];
+    if (hits.length !== 1 || !seat) {
+      done.push(hits.length ? `${name}: more than one (${hits.map((v) => `<@${v.id}>`).join(", ")}), nobody moved` : `${name}: nobody by exactly that name sits in a room in the list`);
+      continue;
+    }
+    if (seat.channelId === to.id) {
+      done.push(`<@${seat.id}>: is there already`);
+      continue;
+    }
     try {
-      const m = findMember(ctx, name);
-      const seat = guild.voiceStates.cache.get(m.id);
-      if (!seat?.channelId || !rooms.some((r) => r.id === seat.channelId)) done.push(`${name}: isn't in a room in the list`);
-      else if (seat.channelId === to.id) done.push(`${name}: is there already`);
-      else {
-        await seat.setChannel(to, `asked for by ${guild.members.cache.get(askerId)?.user.username ?? askerId}`);
-        ctx.log(`move: ${m.user.username} to ${to.name}, asked for by ${askerId}`);
-        done.push(`${name}: moved to <#${to.id}>`);
-      }
+      await seat.setChannel(to, `asked for by ${guild.members.cache.get(askerId)?.user.username ?? askerId}`);
+      ctx.log(`move: ${seat.member!.user.username} to ${to.name}, asked for by ${askerId}`);
+      done.push(`<@${seat.id}>: moved to <#${to.id}>`);
     } catch (err) {
-      done.push(`${name}: not moved (${(err as Error).message.slice(0, 100)})`);
+      done.push(`<@${seat.id}>: not moved (${(err as Error).message.slice(0, 100)})`);
     }
   }
+  if (names.length > 15) done.push(`Not done, too many at once: ${names.slice(15).join(", ")}`);
   return done.join("\n") || "Nobody was named.";
 }
 

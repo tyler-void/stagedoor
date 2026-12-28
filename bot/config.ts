@@ -192,12 +192,14 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     id("greeter.channelId", c.greeter.channelId);
     if (!c.greeter.lines.length) problems.push("greeter.lines needs at least one line");
   }
-  if (c.order.enabled && c.order.nag.enabled) {
+  if (!isPlain(c.order.nag)) problems.push("order.nag must be an object");
+  else if (c.order.enabled && c.order.nag.enabled) {
     const n = c.order.nag;
     if (!SNOWFLAKE.test(n.channelId)) problems.push("order.nag.channelId must be a channel ID");
     if (!(n.afterSeconds >= 0 && n.afterSeconds <= 3600)) problems.push("order.nag.afterSeconds must be 0 to 3600");
     if (!(n.againHours > 0)) problems.push("order.nag.againHours must be more than 0");
-    if (!Array.isArray(n.lines) || n.lines.length === 0) problems.push("order.nag.lines needs at least one line");
+    for (const key of ["lines", "happy"] as const) if (!Array.isArray(n[key]) || (key === "lines" && n[key].length === 0) || n[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`order.nag.${key} must be a list of lines`);
+    for (const key of ["quiet", "quietOn", "quietOff"] as const) if (typeof n[key] !== "string" || !n[key].trim()) problems.push(`order.nag.${key} must be a text`);
   }
   if (c.order.enabled) {
     const drinks = Object.keys(c.order.menu);

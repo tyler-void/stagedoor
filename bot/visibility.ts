@@ -52,7 +52,7 @@ function readersOf(guild: Guild, here: Place): (GuildMember | Role)[] {
  * loadMembers has worked.
  */
 export function roomsFrom(guild: Guild, hereId: string): VoiceBasedChannel[] {
-  if (!whole.has(guild)) return [];
+  if (!whole.has(guild) || guild.members.cache.size < guild.memberCount) return [];
   const here = guild.channels.cache.get(hereId);
   const readers = here ? readersOf(guild, here) : [];
   if (readers.length === 0) return [];

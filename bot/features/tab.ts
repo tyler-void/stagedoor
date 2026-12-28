@@ -11,8 +11,10 @@ import { loadMembers, roomsFrom } from "../visibility.ts";
 
 const HOUR = 3_600_000;
 const QUIET = "tab.quiet";
-/** When each person last heard it, and their drink buttons last worked. */
-const told = new Map<string, number>();
+/** When each person last heard it; kept, so a restart doesn't make him start over. */
+const TOLD = "tab.told";
+const toldAt = (ctx: Ctx): Record<string, number> => JSON.parse(ctx.store.get(TOLD) ?? "{}");
+/** When each person's drink buttons last worked. */
 const pressed = new Map<string, number>();
 
 const quiet = (ctx: Ctx) => new Set<string>(JSON.parse(ctx.store.get(QUIET) ?? "[]"));
@@ -24,7 +26,9 @@ export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; cha
   const first = !ctx.store.orderedSince(o.for, since);
   ctx.store.addOrder({ at: ctx.now().getTime(), ...o });
   const line = fill(pick(c.menu[o.drink] ?? []) ?? "☕ Here you go: one {drink}.", { drink: o.drink, user: `<@${o.by}>`, for: `<@${o.for}>` });
-  const sitting = Boolean(ctx.guild().voiceStates.cache.get(o.for)?.channelId);
+  // Only for a seat everyone here can see: cheering would tell on someone in a hidden room.
+  const seat = ctx.guild().voiceStates.cache.get(o.for)?.channelId;
+  const sitting = Boolean(seat) && roomsFrom(ctx.guild(), o.channelId).some((r) => r.id === seat);
   const happy = c.nag.enabled && first && sitting ? pick(c.nag.happy) : null;
   return happy ? `${line}\n${fill(happy, { user: `<@${o.for}>`, drink: o.drink })}` : line;
 }
@@ -46,13 +50,13 @@ export async function haveAWord(ctx: Ctx, userId: string): Promise<void> {
   if (!seat?.channelId || !seat.member || seat.member.user.bot || seat.channelId === guild.afkChannelId) return;
   const now = ctx.now().getTime();
   const since = now - c.nag.againHours * HOUR;
-  if ((told.get(userId) ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId)) return;
+  if ((toldAt(ctx)[userId] ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId)) return;
   if (!(await loadMembers(ctx)) || !roomsFrom(guild, c.nag.channelId).some((r) => r.id === seat.channelId)) return;
-  if ((told.get(userId) ?? 0) > since) return; // they came in twice, and the other one got here first
+  const told = toldAt(ctx);
+  if ((told[userId] ?? 0) > since) return; // they came in twice, and the other one got here first
   const channel = guild.channels.cache.get(c.nag.channelId);
   if (!channel?.isTextBased()) return ctx.log(`tab: channel ${c.nag.channelId} not found`);
-  told.set(userId, now);
-  for (const [id, at] of told) if (at <= since) told.delete(id);
+  ctx.store.set(TOLD, JSON.stringify({ ...Object.fromEntries(Object.entries(told).filter(([, at]) => at > since)), [userId]: now }));
   await channel.send({ content: fill(pick(c.nag.lines) ?? "", { user: `<@${userId}>`, room: `<#${seat.channelId}>` }), components: menuButtons(ctx), allowedMentions: { users: [userId] } });
 }
 
