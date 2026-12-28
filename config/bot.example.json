@@ -139,6 +139,7 @@
         "Ờ, vậy mới được. Ngồi đi {user}, tao coi xe cho.",
         "Biết điều đó {user}. Ngồi tới sáng cũng được."
       ],
+      "usual": "🔁 Như cũ: {drink}",
       "quiet": "🔕 Đừng nhắc tao nữa",
       "quietOn": "Rồi, tao không nói nữa. Nhớ tao thì bấm lại.",
       "quietOff": "Tao lại để mắt tới mày rồi đó."
