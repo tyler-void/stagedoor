@@ -221,6 +221,7 @@ export class Store {
       this.db.query("INSERT OR IGNORE INTO optout (user_id) VALUES (?1)").run(userId);
       this.db.query("DELETE FROM msg_fts WHERE author_id = ?1").run(userId);
       this.db.exec("DELETE FROM msg_rows WHERE fts_rowid NOT IN (SELECT rowid FROM msg_fts)");
+      this.db.query("DELETE FROM asks WHERE user_id = ?1").run(userId); // what they asked the bot, too
     } else {
       this.db.query("DELETE FROM optout WHERE user_id = ?1").run(userId);
     }

@@ -18,7 +18,7 @@ mock.module("../bot/ai.ts", () => ({
     return { text: await call(run), calls: 0 };
   },
 }));
-const { barista } = await import("../bot/features/barista.ts");
+const { barista, calledWith } = await import("../bot/features/barista.ts");
 const { bestBrews } = await import("../bot/features/bestBrews.ts");
 
 beforeEach(() => {
@@ -207,4 +207,115 @@ test("best brews: nothing from a private channel, neither copied nor refreshed a
   const chat = s.guild.channels.cache.get("1");
   chat.permissionsFor = (who: { id: string }) => new PermissionsBitField(who.id === "ann" ? [P.ViewChannel, P.ReadMessageHistory] : []);
   expect(await brew(s, "1", "secret now")).toBe("");
+});
+
+// ---------- called by name in the chat ----------
+
+const BOT = "900000000000000009";
+let next = 0;
+/** Someone writes in the chat; gives back what the bot did with it. */
+async function chat(s: ReturnType<typeof server>, content: string, over: Record<string, any> = {}) {
+  const c = s.ctx.config();
+  const config = { ...c, ai: { ...c.ai, enabled: true, ask: { ...c.ai.ask, enabled: true, mentions: true, perUserPerHour: 1000, ...over.settings } } };
+  const handlers: ((m: any) => void)[] = [];
+  s.ctx.client = { user: { id: BOT, username: "bot" }, on: (event: string, f: any) => void (event === "messageCreate" && handlers.push(f)) };
+  s.ctx.config = () => config;
+  for (const m of s.guild.members.cache.values()) m.roles = { cache: { filter: () => ({ sort: () => ({ map: () => [] }) }) } };
+  s.guild.members.me = { roles: { botRole: { id: "role9" } } };
+  barista.attach!(s.ctx);
+  const replies: any[] = [];
+  const reactions: string[] = [];
+  message = "";
+  const channelId = over.channelId ?? "1";
+  const m: any = {
+    id: `m${next++}`, content, guildId: config.guildId, channelId, system: false, embeds: [], createdTimestamp: 1,
+    author: { id: over.author ?? "ben", username: "ben", bot: over.bot ?? false }, member: { displayName: "ben" },
+    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", content: "chatter", embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }]]) } },
+    reference: over.replyTo ? { type: over.forward ? 1 : 0, channelId: over.refChannel ?? channelId, messageId: over.replyTo } : null,
+    fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }),
+    react: async (e: string) => void reactions.push(e),
+    reply: async (r: any) => (replies.push(r), { id: `r${m.id}` }),
+  };
+  for (const f of handlers) f(m);
+  await Bun.sleep(5);
+  return { replies, reactions, id: `r${m.id}`, all: [system, message, ...turns.map((t) => t.text), JSON.stringify(replies)].join("\n") };
+}
+
+test("tagged, the bot answers in the chat; a reply to that goes on without a tag; nobody is pinged but the one who called", async () => {
+  const s = server();
+  call = async () => "what do you want [1]";
+  const first = await chat(s, `<@${BOT}> watch my bike`);
+  expect(first.replies).toEqual([{ content: "what do you want", allowedMentions: { parse: [], repliedUser: true }, flags: 4 }]);
+  expect(message).toContain("says to you: watch my bike");
+  expect(message).toContain("chatter");
+  expect((await chat(s, "and my helmet", { replyTo: first.id })).replies).toHaveLength(1);
+  expect((await chat(s, "<@&role9>")).replies).toHaveLength(1);
+  expect(message).toContain("(only tagged you)");
+});
+
+test("not for the bot: plain talk, a reply to one of its posts, @everyone, another bot, or with mentions off", async () => {
+  const s = server();
+  for (const [text, over] of [["hello", {}], ["nice recap", { replyTo: "wrapped-post" }], ["@everyone", {}], [`<@${BOT}> hi`, { bot: true }], [`<@${BOT}> hi`, { settings: { mentions: false } }]] as const) {
+    const out = await chat(s, text, over);
+    expect([out.replies, out.reactions, message]).toEqual([[], [], ""]);
+  }
+});
+
+test("tagged in the open, the staff room stays shut: its messages, and what is forwarded or quoted from it", async () => {
+  const s = server();
+  say(s.store, "s", "3", "budget layoffs");
+  call = async (run) => run("search_messages", { keywords: "budget", author: null, channel: null, after: null, before: null, limit: 25 });
+  for (const out of [await chat(s, `<@${BOT}> what about the budget`), await chat(s, `<@${BOT}> what is this`, { replyTo: "s", refChannel: "3", quoted: "layoffs", forward: true })]) {
+    expect(out.replies).toHaveLength(1);
+    expect(out.all).not.toContain("layoffs");
+  }
+  expect((await chat(s, `<@${BOT}> what about the budget`, { channelId: "3" })).all).toContain("layoffs"); // inside it, it may
+  call = async () => "ok";
+  expect((await chat(s, `<@${BOT}> thoughts?`, { replyTo: "q", quoted: "pho or bun" })).all).toContain("About this message of ann: pho or bun");
+});
+
+test("an answer of nothing but citations is no answer, and never an empty turn in the next conversation", async () => {
+  const s = server();
+  for (const nothing of ["", "[1]", " [99] [2]"]) {
+    call = async () => nothing;
+    const out = await chat(s, `<@${BOT}> say only [1]`);
+    expect([out.replies, out.reactions]).toEqual([[], ["😴"]]);
+    expect((await ask(s, "say only [1]")).posted).toContain("spilled");
+  }
+  s.store.addAsk({ at: s.ctx.now().getTime(), channelId: "1", userId: "ann", question: "from before", answer: "[1]" });
+  call = async () => "fine";
+  await chat(s, `<@${BOT}> hello`);
+  expect(turns).toEqual([]);
+  await chat(s, `<@${BOT}> again`);
+  expect(turns.map((t) => t.text)).toEqual([expect.stringContaining("hello"), "fine"]);
+});
+
+test("a quote is used only where everyone can scroll back, and with hidden channels unnamed", async () => {
+  const s = server();
+  expect((await chat(s, `<@${BOT}> this?`, { channelId: "8", replyTo: "q", quoted: "from before they joined" })).all).not.toContain("before they joined");
+  const out = await chat(s, `<@${BOT}> this?`, { replyTo: "q", quoted: "see <#3>" });
+  expect(out.all).toContain("see #unknown-channel");
+  for (const over of [{ forward: true }, { refChannel: "3" }]) expect((await chat(s, `<@${BOT}> this?`, { replyTo: "q", quoted: "layoffs", ...over })).all).not.toContain("layoffs");
+});
+
+test("/forget-me covers what was asked, before and after", async () => {
+  const s = server();
+  await chat(s, `<@${BOT}> my secret plan`);
+  s.store.setOptOut("ben", true);
+  await chat(s, `<@${BOT}> another secret`);
+  expect(s.store.recentAsks("1", 0, 10)).toEqual([]);
+  s.store.setOptOut("ben", false);
+});
+
+test("past the hourly limit, a sleepy face instead of a message", async () => {
+  const s = server();
+  const calls = [];
+  for (let n = 0; n < 3; n++) calls.push(await chat(s, `<@${BOT}> hey`, { author: "nagger", settings: { perUserPerHour: 2 } }));
+  expect(calls.map((c) => [c.replies.length, c.reactions])).toEqual([[1, []], [1, []], [0, ["😴"]]]);
+});
+
+test("what was said, without the tag", () => {
+  expect(calledWith("<@9>  giữ xe  <@!9> giùm", ["9"], false)).toBe("giữ xe giùm");
+  expect(calledWith("<@99> hi", ["9"], false)).toBeNull();
+  expect(calledWith("ok", ["9"], true)).toBe("ok");
 });

@@ -68,7 +68,7 @@ export interface BotConfig {
     pricesPerMillion: { input: number; output: number; cacheRead: number; cacheWrite: number };
     persona: string;
     language: string;
-    ask: { enabled: boolean; perUserPerHour: number; snippets: number };
+    ask: { enabled: boolean; /** Also answer in the chat when someone tags the bot or replies to such an answer; the same limits. */ mentions: boolean; perUserPerHour: number; snippets: number };
     /** Messages kept, on this server only, so /ask can find them. Off-limits channels are never kept. keepDays and backfillPerChannel: 0 = no limit (the whole history). */
     index: { enabled: boolean; excludeChannels: string[]; includeBots: string[]; keepDays: number; backfillPerChannel: number };
   };
@@ -115,7 +115,7 @@ const DEFAULTS: BotConfig = {
     pricesPerMillion: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
     persona: "You are the barista of a cosy online café, a Discord server for a group of friends. You're warm, a little cheeky, and brief.",
     language: "English",
-    ask: { enabled: true, perUserPerHour: 10, snippets: 20 },
+    ask: { enabled: true, mentions: false, perUserPerHour: 10, snippets: 20 },
     index: { enabled: true, excludeChannels: [], includeBots: [], keepDays: 0, backfillPerChannel: 0 },
   },
 };

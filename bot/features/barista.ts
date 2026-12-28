@@ -5,7 +5,7 @@
 // read too (visibility.ts). /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
-import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, type PartialMessage, SlashCommandBuilder } from "discord.js";
+import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
 import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
@@ -203,7 +203,7 @@ function selfKnowledge(ctx: Ctx): string {
   const c = ctx.config();
   const since = ctx.store.get("beans.startedAt");
   const commands = [
-    c.ai.ask.enabled && "/ask (that's you, answering now)",
+    c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you" : ""} (that's you, answering now)`,
     c.beans.enabled && "/beans, /leaderboard and /checkin (coffee beans and café ranks from chat and voice time)",
     c.achievements.enabled && "/achievements (badges like Night Owl and Ride or Die)",
     c.order.enabled && "/order (a drink from the menu)",
@@ -215,7 +215,7 @@ function selfKnowledge(ctx: Ctx): string {
     c.ai.index.enabled && "/forget-me and /remember-me (whether you keep someone's messages)",
   ].filter(Boolean);
   return [
-    `About you: you are ${ctx.client.user?.username ?? "the bot"}, this server's bot, playing the barista.`,
+    `About you: you are ${ctx.client.user?.username ?? "the bot"}, this server's bot, in the role described above.`,
     `Your answers are written by Claude, model ${c.ai.model}, made by Anthropic, called through the API on the server owner's credits. Say so plainly if asked what you are or which model you run.`,
     `What you can do here: ${commands.join("; ")}.`,
     since ? `You started counting chat and voice activity on ${dayKey(new Date(Number(since)), c.timeZone)}; activity numbers only go back that far. Message search covers older chat history too.` : "",
@@ -265,6 +265,141 @@ function underLimit(ctx: Ctx, userId: string): boolean {
   return true;
 }
 
+/** An answer without its citation numbers. */
+const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
+
+interface Question {
+  userId: string;
+  username: string;
+  channelId: string;
+  /** Where it was asked, for the latest messages there. */
+  channel: object | null;
+  question: string;
+  /** Called by name in the chat rather than with /ask: the message itself, and the one it replies to. */
+  chat?: { messageId: string; about: { author: string; text: string } | null };
+}
+type HasMessages = { messages: { fetch(options: { limit: number }): Promise<ReadonlyMap<string, Message>> } };
+
+/** An answer from the server's history, for /ask and for being called by name: the same rules on what may be used. */
+async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sources: string[]; calls: number; count: number; question: string }> {
+  const c = ctx.config();
+  const guild = ctx.guild();
+  const refs = new Refs();
+  // Worked out once per question. Channels excluded since they were indexed don't count either.
+  const visible = new Set([...(await loadVisible(ctx, q.channelId))].filter((id) => {
+    const channel = guild.channels.cache.get(id);
+    return channel !== undefined && channelAllowed(ctx, channel);
+  }));
+  const here = visible.has(q.channelId);
+  if (c.valorant.enabled) visible.add("valorant"); // the match log, which anyone may ask about
+  const names = namesOf(ctx, visible);
+  const plainQuestion = untag(q.question, names);
+  const asker = guild.members.cache.get(q.userId);
+  const profile = (id: string) => profileOf(ctx, id, id === q.userId, visible);
+
+  // The conversation so far: this channel's last few questions and answers (2 hours). Their
+  // citation numbers belonged to earlier searches, so they're taken out.
+  const earlier = !here ? [] : ctx.store.recentAsks(q.channelId, ctx.now().getTime() - ASK_MEMORY_MS, 6);
+  const turns = earlier.filter((a) => uncited(a.answer)).flatMap((a) => [
+    { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
+    { role: "assistant" as const, text: uncited(a.answer) },
+  ]);
+
+  // Who it's about: people in the question, then people in the last answers ("and him?").
+  const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
+  const fromTurns = [...new Set(earlier.flatMap((a) => [...a.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)))].reverse();
+  const subjects = [...new Set([...peopleIn(q.question, people), ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
+  const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map(profile);
+
+  // A head start: a first keyword search, and the channel's latest messages.
+  const query = searchQuery(plainQuestion);
+  const first = query ? ctx.store.findMessages({ within: visible, query, limit: 10 }).map((e) => line(ctx, refs, e, visible)) : [];
+  const live = here && q.channel && "messages" in q.channel ? await (q.channel as HasMessages).messages.fetch({ limit: 15 }).catch(() => null) : null;
+  const recent = live
+    ? [...live.values()]
+        .reverse()
+        .filter((m) => !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
+        .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
+    : [];
+  const { text: answer, calls } = await writeWithTools(
+    ctx,
+    q.chat ? "mention" : "ask",
+    [
+      selfKnowledge(ctx),
+      "",
+      q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
+      "Each question comes with profiles of the people it's about (the bot's own records: reliable), the channel's latest messages, and a first keyword search. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
+      "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
+      "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
+      "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
+      `Refer to members by their tag, like <@123>. ${q.chat ? "Plain text, no lists" : "Under 150 words. Plain Discord markdown"}, no headings.`,
+    ].join("\n"),
+    turns,
+    [
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
+      `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
+      `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
+    ].join("\n\n"),
+    ASK_TOOLS,
+    async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
+    4,
+  );
+  // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
+  if (!uncited(answer)) throw new Error("an empty answer");
+  if (!ctx.store.isOptedOut(q.userId)) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer });
+  const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
+  const sources = cited.map((n) => {
+    const h = refs.list[n - 1]!;
+    return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
+  });
+  return { answer, sources, calls, count: ctx.store.countMessages({ within: visible }), question: plainQuestion };
+}
+
+/** The bot's own chat replies, so an answer to one goes on with the conversation without a tag. */
+const said = new Set<string>();
+
+/** What someone said to the bot, its tag taken out; null when the message isn't for it. A ping that only comes with replying to one of its posts doesn't count. */
+export function calledWith(content: string, tags: string[], repliesToChat: boolean): string | null {
+  const own = tags.map((t) => new RegExp(`<@[!&]?${t}>`, "g"));
+  if (!repliesToChat && !own.some((re) => re.test(content))) return null;
+  return own.reduce((text, re) => text.replace(re, " "), content).replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
+async function onCalled(ctx: Ctx, m: Message): Promise<void> {
+  const c = ctx.config();
+  if (!c.ai.enabled || !c.ai.ask.enabled || !c.ai.ask.mentions || m.author.bot || m.webhookId || m.system || m.guildId !== c.guildId) return;
+  const parentId = "parentId" in m.channel ? m.channel.parentId : null;
+  if (!inScope(c, m.channelId, parentId)) return;
+  const me = ctx.client.user.id;
+  // Picking the bot in Discord's list may tag its role of the same name.
+  const role = ctx.guild().members.me?.roles.botRole?.id;
+  // A forward has a reference too, maybe to a channel this one can't see: only a reply in this channel counts.
+  const replyTo = m.reference?.type === MessageReferenceType.Default && m.reference.channelId === m.channelId ? (m.reference.messageId ?? null) : null;
+  const question = calledWith(m.content, role ? [me, role] : [me], replyTo !== null && said.has(replyTo));
+  if (question === null) return;
+  // Out of money or patience: a sleepy face, not a message, so nobody can make it fill the chat.
+  if (!aiReady(ctx) || !underLimit(ctx, m.author.id)) return void (await m.react("😴").catch(() => {}));
+  const typing = () => ("sendTyping" in m.channel ? m.channel.sendTyping().catch(() => {}) : undefined);
+  void typing();
+  const still = setInterval(typing, 8000);
+  try {
+    const about = replyTo ? await m.fetchReference().catch(() => null) : null;
+    const { answer, sources } = await answerFor(ctx, {
+      userId: m.author.id, username: m.author.username, channelId: m.channelId, channel: m.channel, question,
+      chat: { messageId: m.id, about: about ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
+    });
+    const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
+    said.add(reply.id);
+    if (said.size > 500) said.delete(said.values().next().value as string);
+  } catch (err) {
+    ctx.log(`mention: ${(err as Error).message}`);
+    await m.react("😴").catch(() => {});
+  } finally {
+    clearInterval(still);
+  }
+}
+
 export const barista: Feature = {
   name: "barista",
 
@@ -275,15 +410,15 @@ export const barista: Feature = {
       out.push(
         new SlashCommandBuilder()
           .setName("ask")
-          .setDescription("Ask the barista: answers from the server's chat history and Valorant matches")
+          .setDescription("Ask the café's bot: answers from the server's chat history and Valorant matches")
           .addStringOption((o) => o.setName("question").setDescription("What do you want to know?").setRequired(true).setMaxLength(300))
           .toJSON(),
       );
     }
     if (config.ai.index.enabled) {
       out.push(
-        new SlashCommandBuilder().setName("forget-me").setDescription("The barista forgets your messages and stops keeping new ones").toJSON(),
-        new SlashCommandBuilder().setName("remember-me").setDescription("Let the barista keep your messages again (for /ask)").toJSON(),
+        new SlashCommandBuilder().setName("forget-me").setDescription("The bot forgets your messages and stops keeping new ones").toJSON(),
+        new SlashCommandBuilder().setName("remember-me").setDescription("Let the bot keep your messages again (for /ask)").toJSON(),
       );
     }
     return out;
@@ -294,113 +429,50 @@ export const barista: Feature = {
       const c = ctx.config();
       const question = i.options.getString("question", true);
       if (!aiReady(ctx)) {
-        await i.reply({ content: "☕ The barista is on break (the AI is off or today's budget is spent). Try again tomorrow!", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: "😴 The bot is on break (the AI is off or today's budget is spent). Try again tomorrow!", flags: MessageFlags.Ephemeral });
         return;
       }
       if (!underLimit(ctx, i.user.id)) {
-        await i.reply({ content: `☕ That's ${c.ai.ask.perUserPerHour} questions this hour. Let the barista catch their breath!`, flags: MessageFlags.Ephemeral });
+        await i.reply({ content: `☕ That's ${c.ai.ask.perUserPerHour} questions this hour. Give it a rest for a bit.`, flags: MessageFlags.Ephemeral });
         return;
       }
       await i.deferReply();
-      const guild = ctx.guild();
-      const refs = new Refs();
-      // Worked out once per question. Channels excluded since they were indexed don't count either.
-      const visible = new Set([...(await loadVisible(ctx, i.channelId))].filter((id) => {
-        const channel = guild.channels.cache.get(id);
-        return channel !== undefined && channelAllowed(ctx, channel);
-      }));
-      const here = visible.has(i.channelId);
-      if (c.valorant.enabled) visible.add("valorant"); // the match log, which anyone may ask about
-      const names = namesOf(ctx, visible);
-      const plainQuestion = untag(question, names);
-      const asker = guild.members.cache.get(i.user.id);
-      const profile = (id: string) => profileOf(ctx, id, id === i.user.id, visible);
-
-      // The conversation so far: this channel's last few questions and answers (2 hours). Their
-      // citation numbers belonged to earlier searches, so they're taken out.
-      const earlier = !here ? [] : ctx.store.recentAsks(i.channelId, ctx.now().getTime() - ASK_MEMORY_MS, 6);
-      const turns = earlier.flatMap((a) => [
-        { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
-        { role: "assistant" as const, text: a.answer.replace(/\s*\[\d+\]/g, "") },
-      ]);
-
-      // Who it's about: people in the question, then people in the last answers ("and him?").
-      const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
-      const fromTurns = [...new Set(earlier.flatMap((a) => [...a.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)))].reverse();
-      const subjects = [...new Set([...peopleIn(question, people), ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
-      const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map(profile);
-
-      // A head start: a first keyword search, and the channel's latest messages.
-      const query = searchQuery(plainQuestion);
-      const first = query ? ctx.store.findMessages({ within: visible, query, limit: 10 }).map((e) => line(ctx, refs, e, visible)) : [];
-      const live = here && i.channel && "messages" in i.channel ? await i.channel.messages.fetch({ limit: 15 }).catch(() => null) : null;
-      const recent = live
-        ? [...live.values()]
-            .reverse()
-            .filter((m) => !m.interactionMetadata && (m.content || m.embeds.length))
-            .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
-        : [];
       try {
-        const { text: answer, calls } = await writeWithTools(
-          ctx,
-          "ask",
-          [
-            selfKnowledge(ctx),
-            "",
-            "Members ask you things with /ask. Each question comes with profiles of the people it's about (the bot's own records: reliable), the channel's latest messages, and a first keyword search. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
-            "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
-            "To say who someone is, use their profile and what their messages show. Be playful, never mean, and don't speculate about private matters.",
-            "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
-            "Refer to members by their tag, like <@123>. Under 150 words. Plain Discord markdown, no headings.",
-          ].join("\n"),
-          turns,
-          [
-            `${asker?.displayName ?? i.user.username} (<@${i.user.id}>) asks: ${plainQuestion}`,
-            `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
-            `Latest messages in #${names.channel(i.channelId)}:\n${recent.join("\n") || "(none)"}`,
-            `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
-          ].join("\n\n"),
-          ASK_TOOLS,
-          async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
-          4,
-        );
-        ctx.store.addAsk({ at: ctx.now().getTime(), channelId: i.channelId, userId: i.user.id, question: plainQuestion, answer });
-        const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
-        const sources = cited.map((n) => {
-          const h = refs.list[n - 1]!;
-          return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
-        });
+        const { answer, sources, calls, count, question: asked } = await answerFor(ctx, { userId: i.user.id, username: i.user.username, channelId: i.channelId, channel: i.channel, question });
         await i.editReply({
           embeds: [
             new EmbedBuilder()
               .setColor(0x8b5a2b)
-              .setAuthor({ name: `☕ ${plainQuestion.slice(0, 200)}` })
+              .setAuthor({ name: `☕ ${asked.slice(0, 200)}` })
               .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# Sources: ${sources.join(" · ")}` : ""}`)
-              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${ctx.store.countMessages({ within: visible })} messages` }),
+              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${count} messages` }),
           ],
           allowedMentions: { parse: [] },
         });
       } catch (err) {
         ctx.log(`ask: ${(err as Error).message}`);
-        await i.editReply(err instanceof AiUnavailable ? `☕ The barista couldn't answer: ${err.message}.` : "☕ Something spilled behind the counter. Try again in a moment.");
+        await i.editReply(err instanceof AiUnavailable ? `😴 No answer this time: ${err.message}.` : "☕ Something spilled behind the counter. Try again in a moment.");
       }
     },
 
     async "forget-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, true);
-      await i.reply({ content: "🧽 Done: the barista forgot your messages and won't keep new ones. /remember-me undoes this.", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: "🧽 Done: the bot forgot your messages and won't keep new ones. /remember-me undoes this.", flags: MessageFlags.Ephemeral });
     },
 
     async "remember-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, false);
-      await i.reply({ content: "☕ The barista will keep your new messages again, so /ask can find them.", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: "The bot will keep your new messages again, so /ask can find them.", flags: MessageFlags.Ephemeral });
     },
   },
 
   attach(ctx) {
     // Before the bot connects, and whatever the settings say: no question may meet the old text.
     ctx.store.takeHashMessages();
-    ctx.client.on(Events.MessageCreate, (m) => keep(ctx, m));
+    ctx.client.on(Events.MessageCreate, (m) => {
+      keep(ctx, m);
+      void onCalled(ctx, m).catch((err) => ctx.log(`mention: ${(err as Error).message}`));
+    });
     ctx.client.on(Events.MessageUpdate, (_old, m) => {
       if (!m.partial) keep(ctx, m);
     });
