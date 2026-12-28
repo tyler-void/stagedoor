@@ -372,12 +372,12 @@ function seatedNow(ctx: Ctx, hereId: string): { rooms: VoiceBasedChannel[]; seat
 
 /** The parts of an order. The verb keeps its accents, since "đợi Zit qua Bar" only waits for Zit; the rest is folded. */
 const ORDER = {
-  before: new Set("chú chu ơi oi ê này giúp giùm please pls hey".split(" ")),
+  before: new Set("chú chu ơi oi ê này giúp giup giùm gium please pls hey".split(" ")),
   verbs: new Set("kéo keo dời chuyển đưa lôi lùa move drag bring put pull send".split(" ")),
   kinds: new Set("thang con dua em ban anh chi ong ba".split(" ")),
   and: new Set("va voi cung and".split(" ")),
   everyone: ["ca dam", "ca bon", "ca lu", "tat ca", "moi nguoi", "everyone", "everybody"],
-  to: new Set("qua sang xuống xuong lên len vô vo vào vao tới về đến to into over in".split(" ")),
+  to: new Set("qua sang xuống xuong lên len vô vo vào vao tới toi về ve đến den to into over in".split(" ")),
   after: new Set("di gium giup dum nha nhe chu oi voi lien ngay please pls now".split(" ")),
 };
 
@@ -389,11 +389,14 @@ const ORDER = {
  * never end. What this misses only costs a press on a button.
  */
 export function ordersMove(message: string, people: { id: string; names: string[] }[], room: { id: string; name: string }): boolean {
-  if (/[?？"“”'«»`~>❌🚫⛔]/u.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
+  if (/[?？"“”'‘’«»`~>❌🚫⛔]/u.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
   const words = message.normalize("NFC").toLowerCase().replace(/<@!?(\w+)>/g, " user$1 ").replace(/<#(\w+)>/g, " room$1 ").split(/\s+/).filter(Boolean);
   const bare = (w: string | undefined) => (w ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-  if (bare(words[0]) === "bảo" && bare(words[1]) === "vệ") words.splice(0, 2);
-  while (words.length && ORDER.before.has(bare(words[0]))) words.shift();
+  for (;;) {
+    if (/^(bảo vệ|bao ve|làm ơn|lam on)$/.test(`${bare(words[0])} ${bare(words[1])}`)) words.splice(0, 2);
+    else if (words.length && ORDER.before.has(bare(words[0]))) words.shift();
+    else break;
+  }
   if (!ORDER.verbs.has(bare(words.shift()))) return false;
   // "tối" and "sáng" would fold to directions: a time of day, not a way.
   if (words.some((w) => !ORDER.to.has(bare(w)) && ORDER.to.has(foldName(w)))) return false;
@@ -632,7 +635,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     ].join("\n"),
     turns,
     [
-      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
       ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),

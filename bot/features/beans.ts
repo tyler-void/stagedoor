@@ -5,7 +5,7 @@
 import { EmbedBuilder, Events, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
-import { checkinBeans, countedVoice, dayKey, daysBefore, duration, fill, foldName, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
+import { checkinBeans, countedVoice, dayKey, daysBefore, duration, fill, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
 import { checkAchievements } from "./achievements.ts";
 import { ladderLine } from "./nicknames.ts";
 
@@ -67,10 +67,20 @@ export function clockIn(ctx: Ctx, userId: string): string | null {
   return [say.done, streak > 1 && streak % 7 === 0 ? say.week : ""].filter(Boolean).map((l) => fill(l, { user: `<@${userId}>`, beans: String(earned), streak: String(streak) })).join(" ");
 }
 
-/** Someone coming in and saying so: "con vô nha chú", "chào chú", "điểm danh". A false hit only clocks in a person who's here anyway. */
+/**
+ * Someone coming in and saying so: "con vô nha chú", "chào chú", "điểm danh". Read with its accents, since
+ * "tối qua" (last night) isn't "tôi qua". A false hit only clocks in a person who's here anyway.
+ */
 export function greets(text: string): boolean {
-  const said = foldName(text);
-  return /(^| )(hi|hello|helo|hey|alo|chao|good morning|good evening|gm|diem danh|check ?in|co mat)( |$)/.test(said) || /(^| )(con|em|chau|tao|toi|minh|tui) (moi |vua |da )?(vo|vao|toi|den|qua|ghe)( |$)/.test(said) || /^(vo|vao|toi|den) (nha|nhe|roi|ne|day)( |$)/.test(said);
+  const said = text.normalize("NFC").toLowerCase();
+  const has = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, "u").test(said);
+  const come = "vô|vo|vào|vao|dô|dzô|dzo|zô|zo|tới|toi|đến|den|ghé|ghe";
+  return (
+    has("hi+|hello+|helo+|hey+|alo+|a lô|hế lô|chào|chao|good morning|morning|good evening|gm|điểm danh|diem danh|check ?-?in|có mặt|co mat") ||
+    has(`(?:con|em|cháu|chau|tao|tôi|toi|mình|minh|tui|t|anh|chị|chi) (?:mới |moi |vừa |vua |lại |lai |đã |da )?(?:${come})`) ||
+    /^(con|em|cháu|tao|tui|t) (đây|nè|day|ne)(?!\p{L})/u.test(said) ||
+    new RegExp(`^(?:${come}) (?:nha|nhe|nhé|rồi|roi|nè|ne|đây|day)(?!\\p{L})`, "u").test(said)
+  );
 }
 
 export const beans: Feature = {
