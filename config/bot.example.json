@@ -2,6 +2,8 @@
   "$comment": "mini-monster's settings. Copy to config/bot.json, put your server's IDs in (stagedoor server roles / server channels list them), and turn features on. The bot rereads this file when it changes.",
   "guildId": "100000000000000000",
   "timeZone": "Asia/Ho_Chi_Minh",
+  "commandPrefix": "",
+  "onlyChannels": [],
   "voice": {
     "enabled": true,
     "minHumans": 2,
@@ -117,6 +119,46 @@
         "💧 One glass of water for {for}. Classic. Free. Respectable.",
         "💧 {for} orders water at a café. Bold strategy."
       ]
+    },
+    "nag": {
+      "enabled": false,
+      "channelId": "100000000000000014",
+      "afterSeconds": 60,
+      "againHours": 3,
+      "lines": [
+        "{user}, mày vô {room} ngồi mà không gọi nước hả? Quán chứ có phải công viên đâu.",
+        "Ê {user}, ngồi {room} nãy giờ chưa thấy ly nào. Gọi lẹ đi, tao ghi sổ.",
+        "{user}, ghế ở {room} không có miễn phí. Uống gì?"
+      ],
+      "happy": [
+        "Ờ, vậy mới được. Ngồi đi {user}, tao coi xe cho.",
+        "Biết điều đó {user}. Ngồi tới sáng cũng được."
+      ],
+      "quiet": "🔕 Đừng nhắc tao nữa",
+      "quietOn": "Rồi, tao không nói nữa. Nhớ tao thì bấm lại.",
+      "quietOff": "Tao lại để mắt tới mày rồi đó."
+    },
+    "suggest": {
+      "enabled": false,
+      "channelId": "100000000000000014",
+      "roleIds": [
+        "100000000000000013"
+      ],
+      "card": "🧪 {user} đòi thêm món **{drink}** vô menu. Café Owner với Café Legend coi rồi quyết.",
+      "yes": "✅ Cho lên menu",
+      "no": "❌ Dẹp",
+      "off": "🗑️ Bỏ món này",
+      "saidYes": "✅ {user} duyệt rồi. Mai có bán.",
+      "saidNo": "❌ {user} lắc đầu. Uống cái khác đi.",
+      "saidOff": "🗑️ {user} gỡ món này rồi.",
+      "notYours": "Mày có phải Café Owner hay Café Legend đâu mà đòi quyết.",
+      "done": "Món này quyết xong rồi.",
+      "onMenu": "🆕 Menu có món mới: {drinks}. Vô ngồi thì gọi.",
+      "lines": [
+        "{drink} cho {for}. Món mới, chưa ai review.",
+        "{for} gọi {drink}. Gan đó.",
+        "{drink} của {for} đây. Uống xong nhớ báo cáo."
+      ]
     }
   },
   "customerOfTheDay": {
@@ -181,8 +223,14 @@
   },
   "status": {
     "enabled": false,
-    "busy": ["🏍️ Đang trông {n} xe", "🔦 {n} đứa đang ngồi trong quán"],
-    "empty": ["😴 Ngủ gật ở cổng", "🚲 Bãi xe trống trơn"]
+    "busy": [
+      "🏍️ Đang trông {n} xe",
+      "🔦 {n} đứa đang ngồi trong quán"
+    ],
+    "empty": [
+      "😴 Ngủ gật ở cổng",
+      "🚲 Bãi xe trống trơn"
+    ]
   },
   "occasions": {
     "12-24": "Christmas Eve (Noel)",
@@ -213,13 +261,27 @@
     "model": "claude-haiku-5-5",
     "effort": "low",
     "dailyBudgetUsd": 0.5,
+    "pricesPerMillion": {
+      "input": 0.1,
+      "output": 0.5,
+      "cacheRead": 0.01,
+      "cacheWrite": 0.125
+    },
     "persona": "You are the barista of FPT Café, a Discord server for a group of Vietnamese friends who chat, hang out in voice and play Valorant. You're warm, a bit cheeky, and brief, like a friend behind the counter.",
     "language": "Vietnamese, casual like friends texting each other, with a bit of English gaming slang; reply in English if the member wrote in English",
     "ask": {
       "enabled": true,
       "mentions": true,
       "perUserPerHour": 10,
-      "snippets": 20
+      "snippets": 20,
+      "confirmMove": {
+        "ask": "{user}, dời {people} qua {room} hả?",
+        "yes": "Dời đi",
+        "no": "Thôi",
+        "notYours": "Mày có phải người ra lệnh đâu.",
+        "dropped": "Thôi thì thôi.",
+        "gone": "Trễ rồi, nói lại đi."
+      }
     },
     "index": {
       "enabled": true,

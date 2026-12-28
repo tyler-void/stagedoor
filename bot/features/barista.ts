@@ -5,13 +5,13 @@
 // read too (visibility.ts). /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
-import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, PermissionFlagsBits, type PartialMessage, SlashCommandBuilder } from "discord.js";
+import { type VoiceState, type VoiceBasedChannel, type GuildMember, ButtonStyle, type ButtonInteraction, ButtonBuilder, ActionRowBuilder, type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, PermissionFlagsBits, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
 import { ASK_TOOLS, DRINK_TOOL, line, MOVE_TOOL, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
-import { ACHIEVEMENTS, dayKey, daysBefore, duration, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
 import { menuOf, suggest } from "./drinks.ts";
 import { ladderTop } from "./nicknames.ts";
@@ -236,7 +236,8 @@ function rolesManual(ctx: Ctx): string {
             : "";
       const admin = r.permissions.has(PermissionFlagsBits.Administrator);
       const powers = admin ? "may do everything on the server by hand" : POWERS.filter(([p]) => r.permissions.has(p)).map(([, say]) => say).join(", ");
-      return `- ${r.name.replace(/\s+/g, " ")}: ${[how, admin ? powers : powers && `may by hand: ${powers}`, admin && c.ai.ask.enabled ? "may also have you move people between voice rooms, up to 15 at a time" : "", c.order.enabled && c.order.suggest.enabled && (admin || c.order.suggest.roleIds.includes(r.id)) ? "decides which new drinks go on the menu" : ""].filter(Boolean).join("; ") || "nothing special by hand"}.`;
+      const others = !admin && r.permissions.remove(guild.roles.everyone.permissions ?? 0n, POWERS.map(([p]) => p)).bitfield !== 0n;
+      return `- ${r.name.replace(/\s+/g, " ")}: ${[how, admin ? powers : powers && `may by hand: ${powers}`, admin && c.ai.ask.enabled ? "may also have you move people between voice rooms, up to 15 at a time" : "", c.order.enabled && c.order.suggest.enabled && (admin || c.order.suggest.roleIds.includes(r.id)) ? "decides which new drinks go on the menu" : ""].filter(Boolean).join("; ") || (others ? "a few smaller permissions" : "nothing special by hand")}.`;
     })
     .join("\n");
 }
@@ -247,7 +248,7 @@ export function selfKnowledge(ctx: Ctx): string {
   const since = ctx.store.get("beans.startedAt");
   const nag = c.order.enabled && c.order.nag.enabled;
   const asked = [
-    c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to what you said in the chat" : ""}: talk to you. You can look up ${c.ai.index.enabled ? "old messages in open channels, " : ""}who sits in which voice room${c.order.enabled ? ", who ordered what" : ""}${c.beans.enabled ? ", the leaderboards" : ""}${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
+    c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to such an answer of yours in the chat" : ""}: talk to you. You can look up ${c.ai.index.enabled ? "old messages in open channels, " : ""}who sits in which voice room${c.order.enabled ? ", who ordered what" : ""}${c.beans.enabled ? ", the leaderboards" : ""}${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
     c.order.enabled && "/order: a drink from the menu, for oneself or someone else. You keep the tab",
     c.order.enabled && c.order.suggest.enabled && c.ai.ask.enabled && `asking you to add a new drink: you put it up in <#${c.order.suggest.channelId}>, and if it's approved it's on the menu the next day; one waiting idea each`,
     c.beans.enabled && "/checkin: beans once a day, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
@@ -269,7 +270,7 @@ export function selfKnowledge(ctx: Ctx): string {
     c.evening.enabled && `post a question or poll at ${c.evening.hour}:00 in <#${c.evening.channelId}>`,
     c.wrapped.enabled && "post Café Wrapped once a week",
     c.greeter.enabled && "greet newcomers",
-    c.achievements.enabled && "announce new badges",
+    c.achievements.enabled && c.achievements.channelId && "announce new badges",
     c.bestBrews.enabled && `copy a message with ${c.bestBrews.threshold} ${c.bestBrews.emoji} to <#${c.bestBrews.channelId}>`,
   ].filter(Boolean);
   const list = (items: unknown[]) => items.map((x) => `- ${x}.`).join("\n");
@@ -358,45 +359,133 @@ function roomsNow(ctx: Ctx, hereId: string): string {
 /** Only an administrator may have people moved: they could do it by hand. */
 const mayMove = (ctx: Ctx, userId: string) => ctx.guild().members.cache.get(userId)?.permissions.has(PermissionFlagsBits.Administrator) ?? false;
 
-/** Moves people between rooms that everyone here can see. Says what happened to each, so the answer can't claim more. */
-async function movePeople(ctx: Ctx, askerId: string, hereId: string, input: unknown): Promise<string> {
-  if (!mayMove(ctx, askerId)) return "Refused: the person asking may not move people.";
+type Seat = VoiceState & { member: GuildMember };
+const namesOfSeat = (v: Seat) => [v.member.displayName, v.member.nickname, v.member.user.globalName, v.member.user.username].filter((n): n is string => Boolean(n));
+
+/** Everyone who sits in a room that everyone here can see, and those rooms. */
+function seatedNow(ctx: Ctx, hereId: string): { rooms: VoiceBasedChannel[]; seated: Seat[] } {
+  const rooms = roomsFrom(ctx.guild(), hereId).filter((c) => channelAllowed(ctx, c));
+  const seated = [...ctx.guild().voiceStates.cache.values()].filter((v): v is Seat => Boolean(v.member) && !v.member!.user.bot && rooms.some((r) => r.id === v.channelId));
+  return { rooms, seated };
+}
+
+/** Words that tell someone to move people. Few on purpose, and with their accents: "chuyện" isn't "chuyển". What's missed only costs a press on a button. */
+const MOVE_WORDS = /(?<!\p{L})(kéo|keo|dời|chuyển|đưa|lôi|quăng|ném|tống|dồn|lùa|gom|move|drag|bring|pull|send)(?!\p{L})/iu;
+const DONT_WORDS = /(?<!\p{L})(đừng|dung|khỏi|chớ|cấm|don['’]?t|not|never|stop)(?!\p{L})/iu;
+const EVERYONE = /(^| )(ca dam|ca bon|ca lu|ca phong|tat ca|moi nguoi|everyone|everybody|all)( |$)/;
+
+/**
+ * Whether an administrator's own message orders these people moved: it says to move, and names or tags
+ * each of them, or plainly means everyone. The model also reads what others wrote, and could take an
+ * order from there; so what it says the administrator wants is held against the administrator's words.
+ */
+export function ordersMove(message: string, people: { id: string; names: string[] }[]): boolean {
+  const said = message.normalize("NFC");
+  if (!MOVE_WORDS.test(said) || DONT_WORDS.test(said)) return false;
+  const folded = ` ${foldName(said)} `;
+  if (EVERYONE.test(foldName(said))) return true;
+  return people.every((p) => new RegExp(`<@!?${p.id}>`).test(said) || p.names.some((n) => (foldName(n) ? foldName(n).length >= 2 && folded.includes(` ${foldName(n)} `) : n.trim().length >= 2 && said.includes(n.trim()))));
+}
+
+/** Moves waiting for the administrator's press. Only in memory: after a restart they're simply asked again. */
+const waiting = new Map<string, { askerId: string; hereId: string; toId: string; ids: string[]; at: number }>();
+const WAIT_MS = 5 * 60_000;
+/** Questions that already led to a button, so one can't lead to a row of them. */
+const buttoned = new WeakSet<Question>();
+
+/** Moves these people, as things are now. One line for each, naming who it really was. */
+async function carryOut(ctx: Ctx, askerId: string, hereId: string, toId: string, ids: string[]): Promise<string[]> {
+  if (!mayMove(ctx, askerId)) return ["Refused: the person asking may not move people."];
+  const { rooms, seated } = seatedNow(ctx, hereId);
+  const to = rooms.find((r) => r.id === toId);
+  if (!to) return ["No such room in the list."];
+  const done: string[] = [];
+  for (const id of ids) {
+    const seat = seated.find((v) => v.id === id);
+    if (!seat) done.push(`<@${id}>: doesn't sit in a room in the list any more`);
+    else if (seat.channelId === to.id) done.push(`<@${id}>: is there already`);
+    else {
+      try {
+        await seat.setChannel(to, `asked for by ${ctx.guild().members.cache.get(askerId)?.user.username ?? askerId}`);
+        ctx.log(`move: ${seat.member.user.username} to ${to.name}, asked for by ${askerId}`);
+        done.push(`<@${id}>: moved to <#${to.id}>`);
+      } catch (err) {
+        done.push(`<@${id}>: not moved (${(err as Error).message.slice(0, 100)})`);
+      }
+    }
+  }
+  return done;
+}
+
+/**
+ * The model wants people moved. Done at once only when the administrator's own message orders it
+ * (ordersMove); otherwise they get a button, and nobody moves until they press it. What this returns is
+ * what the model hears, so the answer can't claim more than happened.
+ */
+async function movePeople(ctx: Ctx, q: Question, input: unknown): Promise<string> {
+  if (!mayMove(ctx, q.userId)) return "Refused: the person asking may not move people.";
   const { who = [], room = "" } = (input ?? {}) as { who?: string[]; room?: string };
-  const guild = ctx.guild();
-  const rooms = roomsFrom(guild, hereId).filter((c) => channelAllowed(ctx, c));
+  const { rooms, seated } = seatedNow(ctx, q.channelId);
   // Names must match as a whole: a near miss would move somebody else.
-  const same = (a: string | null | undefined, b: string) => Boolean(a) && (a!.trim().toLowerCase() === b.trim().toLowerCase() || (foldName(b) !== "" && foldName(a!) === foldName(b)));
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase() || (foldName(b) !== "" && foldName(a) === foldName(b));
   const id = room.match(/^<#(\d+)>$/)?.[1];
   const named = rooms.filter((r) => (id ? r.id === id : same(r.name, room)));
   const found = named.length || id ? named : rooms.filter((r) => foldName(room).length >= 2 && foldName(r.name).includes(foldName(room)));
   if (found.length !== 1) return found.length ? `Which one: ${found.map((r) => r.name).join(", ")}?` : "No such room in the list.";
-  const to = found[0] as (typeof found)[number];
-  const seated = [...guild.voiceStates.cache.values()].filter((v) => v.member && !v.member.user.bot && rooms.some((r) => r.id === v.channelId));
-  const done: string[] = [];
+  const to = found[0] as VoiceBasedChannel;
+  const problems: string[] = [];
+  const chosen = new Map<string, Seat>();
   const names = [...new Set(who)];
   for (const name of names.slice(0, 15)) {
     const tag = name.match(/^<@!?(\d+)>$/)?.[1];
     const plain = name.replace(/^@/, "");
-    const hits = seated.filter((v) => (tag ? v.id === tag : [v.member!.displayName, v.member!.nickname, v.member!.user.globalName, v.member!.user.username].some((n) => same(n, plain))));
-    const seat = hits[0];
-    if (hits.length !== 1 || !seat) {
-      done.push(hits.length ? `${name}: more than one (${hits.map((v) => `<@${v.id}>`).join(", ")}), nobody moved` : `${name}: nobody by exactly that name sits in a room in the list`);
-      continue;
-    }
-    if (seat.channelId === to.id) {
-      done.push(`<@${seat.id}>: is there already`);
-      continue;
-    }
-    try {
-      await seat.setChannel(to, `asked for by ${guild.members.cache.get(askerId)?.user.username ?? askerId}`);
-      ctx.log(`move: ${seat.member!.user.username} to ${to.name}, asked for by ${askerId}`);
-      done.push(`<@${seat.id}>: moved to <#${to.id}>`);
-    } catch (err) {
-      done.push(`<@${seat.id}>: not moved (${(err as Error).message.slice(0, 100)})`);
-    }
+    const hits = seated.filter((v) => (tag ? v.id === tag : namesOfSeat(v).some((n) => same(n, plain))));
+    if (hits.length === 1) chosen.set(hits[0]!.id, hits[0]!);
+    else problems.push(hits.length ? `${name}: more than one (${hits.map((v) => `<@${v.id}>`).join(", ")}), nobody moved` : `${name}: nobody by exactly that name sits in a room in the list`);
   }
-  if (names.length > 15) done.push(`Not done, too many at once: ${names.slice(15).join(", ")}`);
-  return done.join("\n") || "Nobody was named.";
+  if (names.length > 15) problems.push(`Not done, too many at once: ${names.slice(15).join(", ")}`);
+  if (chosen.size === 0) return problems.join("\n") || "Nobody was named.";
+  const ids = [...chosen.keys()];
+  if (ordersMove(q.question, [...chosen.values()].map((v) => ({ id: v.id, names: namesOfSeat(v) })))) return [...(await carryOut(ctx, q.userId, q.channelId, to.id, ids)), ...problems].join("\n");
+
+  if (buttoned.has(q)) return "Nobody moved: a button from this question is already waiting.";
+  buttoned.add(q);
+  const now = ctx.now().getTime();
+  for (const [key, w] of waiting) if (now - w.at > WAIT_MS || w.askerId === q.userId) waiting.delete(key);
+  const key = `${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const say = ctx.config().ai.ask.confirmMove;
+  const channel = ctx.guild().channels.cache.get(q.channelId);
+  if (!channel?.isTextBased()) return "Nobody moved: there's no place to ask for a confirmation.";
+  waiting.set(key, { askerId: q.userId, hereId: q.channelId, toId: to.id, ids, at: now });
+  const button = (what: string, label: string, style: ButtonStyle) => new ButtonBuilder().setCustomId(`move:${what}:${key}`).setLabel(label.slice(0, 80)).setStyle(style);
+  try {
+    await channel.send({
+      content: fill(say.ask, { user: `<@${q.userId}>`, people: ids.map((x) => `<@${x}>`).join(", "), room: `<#${to.id}>` }),
+      components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button("yes", say.yes, ButtonStyle.Primary), button("no", say.no, ButtonStyle.Secondary))],
+      allowedMentions: { parse: [] },
+    });
+  } catch (err) {
+    waiting.delete(key);
+    return `Nobody moved: the confirmation couldn't be posted (${(err as Error).message.slice(0, 100)}).`;
+  }
+  return ["Nobody has moved. Their own message doesn't plainly order this, so a button was posted that only they can press. Say that, briefly, if it matters.", ...problems].join("\n");
+}
+
+/** A press on such a button. */
+async function onMoveButton(ctx: Ctx, i: ButtonInteraction, value: string): Promise<void> {
+  const say = ctx.config().ai.ask.confirmMove;
+  const [what, key = ""] = value.split(":");
+  const w = waiting.get(key);
+  if (!w || ctx.now().getTime() - w.at > WAIT_MS) {
+    waiting.delete(key);
+    return void (await i.update({ content: say.gone, components: [] }));
+  }
+  if (i.user.id !== w.askerId) return void (await i.reply({ content: say.notYours, flags: MessageFlags.Ephemeral }));
+  waiting.delete(key); // before anything slow, so a second press finds nothing
+  if (what !== "yes") return void (await i.update({ content: say.dropped, components: [] }));
+  await i.deferUpdate();
+  const done = await carryOut(ctx, w.askerId, w.hereId, w.toId, w.ids);
+  await i.editReply({ content: done.join("\n").slice(0, 2000), components: [], allowedMentions: { parse: [] } });
 }
 
 /** What /leaderboard shows anyone, for this week and the last 30 days, and today's nickname ladder. */
@@ -471,7 +560,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
   const recent = live
     ? [...live.values()]
         .reverse()
-        .filter((m) => !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
+        .filter((m) => !ctx.store.isOptedOut(m.author.id) && !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
         .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
     : [];
   const { text: answer, calls } = await writeWithTools(
@@ -498,7 +587,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
       `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
     ].join("\n\n"),
     [...ASK_TOOLS, ...(c.order.enabled && c.order.suggest.enabled ? [DRINK_TOOL] : []), ...(mayMove(ctx, q.userId) ? [MOVE_TOOL] : [])],
-    async (name, input) => name === DRINK_TOOL.name ? suggest(ctx, q.userId, input) : name === MOVE_TOOL.name ? movePeople(ctx, q.userId, q.channelId, input) : runAskTool(ctx, refs, visible, profile, name, input),
+    async (name, input) => name === DRINK_TOOL.name ? suggest(ctx, q.userId, input) : name === MOVE_TOOL.name ? movePeople(ctx, q, input) : runAskTool(ctx, refs, visible, profile, name, input),
     4,
   );
   // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
@@ -543,7 +632,8 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
     const about = replyTo ? await m.fetchReference().catch(() => null) : null;
     const { answer, sources } = await answerFor(ctx, {
       userId: m.author.id, username: m.author.username, channelId: m.channelId, channel: m.channel, question,
-      chat: { messageId: m.id, about: about ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
+      // Nor is someone quoted who asked to be forgotten.
+      chat: { messageId: m.id, about: about && !ctx.store.isOptedOut(about.author.id) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
     });
     const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
     said.add(reply.id);
@@ -558,6 +648,8 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
 
 export const barista: Feature = {
   name: "barista",
+
+  button: { prefix: "move", run: onMoveButton },
 
   commands(config) {
     if (!config.ai.enabled) return [];

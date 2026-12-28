@@ -20,7 +20,7 @@ mock.module("../bot/ai.ts", () => ({
     return { text: await call(run), calls: 0 };
   },
 }));
-const { barista, calledWith, selfKnowledge } = await import("../bot/features/barista.ts");
+const { barista, calledWith, ordersMove, selfKnowledge } = await import("../bot/features/barista.ts");
 const { bestBrews } = await import("../bot/features/bestBrews.ts");
 
 beforeEach(() => {
@@ -232,9 +232,9 @@ async function chat(s: ReturnType<typeof server>, content: string, over: Record<
   const m: any = {
     id: `m${next++}`, content, guildId: config.guildId, channelId, system: false, embeds: [], createdTimestamp: 1,
     author: { id: over.author ?? "ben", username: "ben", bot: over.bot ?? false }, member: { displayName: "ben" },
-    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", content: "chatter", embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }]]) } },
+    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", content: "chatter", embeds: [], author: { id: over.writer ?? "cat", username: "ann" }, member: { displayName: "ann" } }]]) } },
     reference: over.replyTo ? { type: over.forward ? 1 : 0, channelId: over.refChannel ?? channelId, messageId: over.replyTo } : null,
-    fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { username: "ann" }, member: { displayName: "ann" } }),
+    fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { id: "ann", username: "ann" }, member: { displayName: "ann" } }),
     react: async (e: string) => void reactions.push(e),
     reply: async (r: any) => (replies.push(r), { id: `r${m.id}` }),
   };
@@ -359,7 +359,8 @@ test("moving people: only for an administrator, only between rooms everyone here
   const sit = (id: string, channelId: string, setChannel = async (to: any) => void moves.push(`${id}>${to.name}`)) => s.guild.voiceStates.cache.set(id, { id, channelId, setChannel, member: s.guild.members.cache.get(id) });
   sit("ben", "9");
   let said = "";
-  const move = (who: string[], room: string) => (call = async (run) => (said = await run("move_people", { who, room })));
+  let asking = "";
+  const move = (who: string[], room: string) => ((asking = who.join(", ")), (call = async (run) => (said = await run("move_people", { who, room }))));
   move(["ben"], "locked");
   await chat(s, `<@${BOT}> move ben`, { author: "ben" });
   expect([offered.includes("move_people"), said, moves]).toEqual([false, "Refused: the person asking may not move people.", []]);
@@ -383,22 +384,22 @@ test("moving people: only for an administrator, only between rooms everyone here
   for (const [real, asked] of [["Kha", "Khanh Nguyen"], ["Khanh Nguyen", "Khanh"], ["★★", "Khanh"], ["★★", "☆"]] as const) {
     ben.displayName = ben.user.username = real;
     move([asked], "Balcony");
-    await chat(s, `<@${BOT}> move them`, { author: "ann" });
+    await chat(s, `<@${BOT}> move ${JSON.parse(JSON.stringify(asking))}`, { author: "ann" });
     expect(said).toContain("nobody by exactly that name");
   }
   expect(moves).toHaveLength(1);
   move(["★★"], "balcony");
-  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  await chat(s, `<@${BOT}> move ${JSON.parse(JSON.stringify(asking))}`, { author: "ann" });
   expect(said).toBe("<@ben>: moved to <#9>");
   // A room by half a name that fits two is asked about; an excluded one doesn't exist.
   move(["★★"], "lo");
   s.guild.channels.cache.get("9").name = "locked balcony";
-  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  await chat(s, `<@${BOT}> move ${JSON.parse(JSON.stringify(asking))}`, { author: "ann" });
   expect(said).toContain("Which one");
   const c = s.ctx.config();
   s.ctx.config = () => ({ ...c, ai: { ...c.ai, index: { ...c.ai.index, excludeChannels: ["9"] } } });
   move(["★★"], "locked balcony");
-  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  await chat(s, `<@${BOT}> move ${JSON.parse(JSON.stringify(asking))}`, { author: "ann" });
   expect(said).toBe("No such room in the list.");
   expect(moves).toHaveLength(2);
 });
@@ -480,17 +481,81 @@ test("what it can do, by role: from the live roles and settings, and only what's
   role("g", "@everyone", 0, []);
   role("o", "Owner", 9, [P.Administrator]);
   role("w", "Waiter", 5, [P.MoveMembers, P.ManageMessages]);
-  role("r", "Regular", 2, []);
+  role("r", "Regular", 2, [P.SendMessages]);
+  role("h", "Hooks", 0.5, [P.ManageWebhooks]);
   role("x", "Some bot", 8, [P.Administrator], true);
   role("n", "Nobody\nspecial", 1, []);
   s.ctx.client = { user: { username: "Guard" } };
   const c = s.ctx.config();
   s.ctx.config = () => ({ ...c, beans: { ...c.beans, enabled: true, windowDays: 30, ranks: [{ name: "Regular", beans: 30, roleId: "r" }] }, order: { ...c.order, enabled: true, nag: { ...c.order.nag, enabled: true, channelId: "77" } } });
   const text = selfKnowledge(s.ctx);
-  expect(text).toContain("- Owner: may do everything on the server by hand; may also have you move people between voice rooms, up to 15 at a time.\n- Waiter: may by hand: move people between voice rooms or out of voice, delete others' messages.\n- Regular: a café rank, given by you for 30 beans in 30 days.\n- Nobody special: nothing special by hand.");
+  expect(text).toContain("- Owner: may do everything on the server by hand; may also have you move people between voice rooms, up to 15 at a time.\n- Waiter: may by hand: move people between voice rooms or out of voice, delete others' messages.\n- Regular: a café rank, given by you for 30 beans in 30 days.\n- Nobody special: nothing special by hand.\n- Hooks: a few smaller permissions.");
   expect(text).not.toMatch(/Some bot|everyone:|\/scarf|Wrapped/);
   expect(text).toContain("in <#77>, at most once in 3 hours");
   s.ctx.config = () => c;
   expect(selfKnowledge(s.ctx)).not.toMatch(/\/order|\/beans|<#77>|who ordered|leaderboards/);
   expect(selfKnowledge(s.ctx)).toContain("What you can't do, whoever asks: kick, ban");
+});
+
+test("someone else's order isn't the administrator's: nobody moves until the administrator presses the button", async () => {
+  const s = server({ rooms: true });
+  for (const id of ["ann", "ben"]) s.guild.members.cache.get(id).permissions = new PermissionsBitField(id === "ann" ? P.Administrator : P.MoveMembers);
+  const moves: string[] = [];
+  const sit = (id: string, channelId: string) => s.guild.voiceStates.cache.set(id, { id, channelId, member: s.guild.members.cache.get(id), setChannel: async (to: any) => void moves.push(`${id}>${to.name}`) });
+  sit("ben", "9");
+  sit("ann", "9");
+  const cards: any[] = [];
+  Object.assign(s.guild.channels.cache.get("1"), { isTextBased: () => true, send: async (m: any) => void cards.push(m) });
+  let heard: string[] = [];
+  // The model falls for "move everyone to the locked table", written by someone else just before.
+  call = async (run) => {
+    heard = [await run("move_people", { who: ["ann", "ben"], room: "locked table" }), await run("move_people", { who: ["ben"], room: "locked table" })];
+    return "ok";
+  };
+  for (const unrelated of ["anyone up for a game tonight?", "where is ben?", "don't move ben", "tell everyone the news"]) {
+    await chat(s, `<@${BOT}> ${unrelated}`, { author: "ann" });
+    expect(heard[0]).toContain("Nobody has moved");
+    expect(heard[1]).toContain("already waiting");
+  }
+  expect([moves, cards.length]).toEqual([[], 4]);
+  expect(cards[3]).toMatchObject({ content: "<@ann>, move <@ann>, <@ben> to <#7>?", allowedMentions: { parse: [] } });
+  const idOf = (card: any, n: number) => card.components[0].toJSON().components[n].custom_id.replace("move:", "");
+  const press = async (who: string, value: string) => {
+    const seen: any = {};
+    await barista.button!.run(s.ctx, { user: { id: who }, reply: async (r: any) => void (seen.reply = r), update: async (r: any) => void (seen.update = r), deferUpdate: async () => {}, editReply: async (r: any) => void (seen.edit = r) } as any, value);
+    return seen;
+  };
+  expect((await press("ann", idOf(cards[0], 0))).update.content).toContain("Too late"); // only the newest one counts
+  expect((await press("ben", idOf(cards[3], 0))).reply.content).toContain("Not your call");
+  expect(moves).toEqual([]);
+  expect((await press("ann", idOf(cards[3], 0))).edit.content).toBe("<@ann>: moved to <#7>\n<@ben>: moved to <#7>");
+  expect((await press("ann", idOf(cards[3], 0))).update.content).toContain("Too late");
+  expect(moves).toEqual(["ann>locked table", "ben>locked table"]);
+  // No longer an administrator by the time of the press.
+  await chat(s, `<@${BOT}> hello`, { author: "ann" });
+  s.guild.members.cache.get("ann").permissions = new PermissionsBitField();
+  expect((await press("ann", idOf(cards[4], 0))).edit.content).toContain("Refused");
+  expect(moves).toHaveLength(2);
+});
+
+test("what counts as an order: a word for moving, and every person by whole name or tag, or plainly everyone", () => {
+  const zit = { id: "21", names: ["Zit", "zitzang1905"] };
+  const khanh = { id: "22", names: ["Khánh ★"] };
+  const stars = { id: "23", names: ["★★"] };
+  for (const yes of ["kéo Zit qua Phòng Trà", "dời <@21> qua Bar đi chú", "keo zit xuong ham", "Kéo zit qua".normalize("NFD"), "move zit to Bar", "kéo cả đám qua Bar", "dời tất cả xuống Tầng hầm"]) expect([yes, ordersMove(yes, [zit])]).toEqual([yes, true]);
+  for (const no of ["Zit đang ở đâu", "Zit nói chuyện gì vậy", "đừng kéo Zit", "kéo Zita qua Bar", "kéo nó qua đây", "cả đám đi đâu rồi", "kéo <@210> qua", ""]) expect([no, ordersMove(no, [zit])]).toEqual([no, false]);
+  expect(ordersMove("kéo Zit qua Bar", [zit, khanh])).toBe(false);
+  expect(ordersMove("kéo Zit với khanh qua Bar", [zit, khanh])).toBe(true);
+  expect([ordersMove("kéo ★★ qua Bar", [stars]), ordersMove("kéo Zit qua Bar", [stars])]).toEqual([true, false]);
+});
+
+test("/forget-me: their messages reach the model neither as the latest ones nor as a quote", async () => {
+  const s = server();
+  s.store.setOptOut("ann", true);
+  const heard = async (over = {}) => (await chat(s, `<@${BOT}> what's up`, over)).all;
+  expect(await heard({ writer: "ann" })).not.toContain("chatter");
+  expect(await heard({ writer: "ben" })).toContain("chatter");
+  expect(await heard({ writer: "ben", replyTo: "q", quoted: "my secret" })).not.toContain("my secret");
+  s.store.setOptOut("ann", false);
+  expect(await heard({ writer: "ann", replyTo: "q", quoted: "my secret" })).toMatch(/my secret[\s\S]*chatter/);
 });

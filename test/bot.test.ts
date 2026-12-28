@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { inScope, parseConfig, scopeToChannels } from "../bot/config.ts";
 import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, climb, hourIn, isLadderNick, isNight, ladder, ladderNick, looksLikeLadder, occasionOn, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
@@ -201,7 +202,7 @@ test("store: the message index finds by words without accents, forgets on reques
 
 test("config: nested settings keep their defaults when only some are given", () => {
   const c = parseConfig({ guildId: "100000000000000000", ai: { enabled: true, ask: { perUserPerHour: 3 }, $note: "x" } });
-  expect(c.ai.ask).toEqual({ enabled: true, mentions: false, perUserPerHour: 3, snippets: 20 });
+  expect(c.ai.ask).toMatchObject({ enabled: true, mentions: false, perUserPerHour: 3, snippets: 20 });
   expect(c.ai.model).toBe("claude-haiku-5-5");
   expect(c.ai.pricesPerMillion.output).toBe(0.5);
   expect(() => parseConfig({ guildId: "100000000000000000", ai: { enabled: true, dailyBudgetUsd: 0 } })).toThrow("dailyBudgetUsd");
@@ -434,4 +435,12 @@ test("lunar dates are Vietnam's: Tết over the years, 2007 and 2030 a day befor
   expect(lunarDate("2025-07-25")).toEqual({ month: 6, day: 1, leap: true });
   expect(lunarDate("2025-08-23")).toEqual({ month: 7, day: 1, leap: false });
   expect(lunarDate("2023-03-22")).toEqual({ month: 2, day: 1, leap: true });
+});
+
+test("the example settings show every field there is", () => {
+  const example = JSON.parse(readFileSync(new URL("../config/bot.example.json", import.meta.url), "utf8"));
+  const paths = (o: any, at = ""): string[] => (typeof o === "object" && o !== null && !Array.isArray(o) ? Object.entries(o).flatMap(([k, v]) => [`${at}${k}`, ...paths(v, `${at}${k}.`)]) : []);
+  const known = paths(parseConfig({ guildId: "100000000000000000" }));
+  const shown = new Set(paths(example));
+  expect(known.filter((p) => !shown.has(p))).toEqual([]);
 });

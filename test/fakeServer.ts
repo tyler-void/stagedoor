@@ -9,7 +9,7 @@ export type Who = "everyone" | "ann" | "ben" | "bot";
 
 /** Ann is staff, Ben isn't, and a bot sees everything. Each channel lists who can read it. */
 export function server(options: { cached?: Who[]; memberCount?: number; fetchMembers?: () => Promise<unknown>; archived?: string[]; rooms?: boolean } = {}) {
-  const everyone = { id: "everyone" };
+  const everyone = { id: "everyone", permissions: new PermissionsBitField(P.SendMessages) };
   const person = (id: Who) => ({ id, displayName: id, nickname: null, permissions: new PermissionsBitField(), roles: { cache: new Collection() }, user: { id, username: id, globalName: null, bot: id === "bot" } });
   const channels = new Collection<string, any>();
   const make = (id: string, name: string, readers: Who[], more: { type?: ChannelType; parentId?: string; perms?: (who: Who) => bigint[] } = {}) => ({

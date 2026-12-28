@@ -44,7 +44,7 @@ test("an idea: a card for the deciders; yes puts it on the menu from the next da
   expect((await k.press("ben", yes)).reply.content).toContain("not for you");
   const said = await k.press("ann", yes);
   expect(said.update.content).toContain("<@ann> said yes");
-  expect((await k.press("ann", yes)).reply.content).toContain("decided already");
+  expect(k.ids((await k.press("ann", yes)).update)).toEqual(k.ids(said.update)); // an old card is drawn anew
   await drinks.everyMinute!(k.ctx);
   expect([names(k), k.sent.length]).toEqual([["🍵 Trà"], 1]);
   clock += 12 * 3_600_000;
@@ -95,4 +95,43 @@ test("without usable lines from the AI, the settings' plain ones; a card that ca
   await expect(suggest(k.ctx, "ben", { name: "Nước mía", emoji: "🥤" })).rejects.toThrow("no access");
   k.guild.channels.cache.get("1").send = async () => {};
   expect(await suggest(k.ctx, "ben", { name: "Nước mía", emoji: "🥤" })).toContain("Put up");
+});
+
+test("Discord hiccups: /order is tried again until it works, and only then is it announced; a card that didn't change still can", async () => {
+  const k = kitchen();
+  await suggest(k.ctx, "ben", { name: "Cacao", emoji: "🍫" });
+  const [yes] = k.ids(k.sent[0]);
+  await drinks.button!.run(k.ctx, { user: { id: "ann", username: "ann" }, reply: async () => {}, update: async () => { throw new Error("Unknown interaction"); } } as any, yes.replace("drink:", ""));
+  const again = await k.press("ann", yes);
+  expect(again.update.content).toContain("<@ann> said yes");
+  const [off] = k.ids(again.update);
+  clock += 24 * 3_600_000;
+  let tries = 0;
+  k.ctx.refreshCommands = async () => { if (++tries < 3) throw new Error("503"); };
+  for (let n = 0; n < 5; n++) await drinks.everyMinute!(k.ctx);
+  expect([tries, k.sent.length]).toEqual([3, 2]);
+  tries = 0;
+  await k.press("ann", off);
+  for (let n = 0; n < 5; n++) await drinks.everyMinute!(k.ctx);
+  expect([tries, k.sent.length]).toEqual([3, 2]);
+});
+
+test("an idea nobody decided on stops waiting after a week", async () => {
+  const k = kitchen();
+  await suggest(k.ctx, "ben", { name: "Cacao", emoji: "🍫" });
+  clock += 6 * 86_400_000;
+  expect(await suggest(k.ctx, "ben", { name: "Bơ", emoji: "🥑" })).toContain("has an idea waiting");
+  clock += 86_400_000;
+  expect(await suggest(k.ctx, "ben", { name: "Cacao", emoji: "🍫" })).toContain("Put up");
+});
+
+test("names are plain words; the settings' own drinks keep their lines and all 25 places", async () => {
+  const k = kitchen();
+  expect(await suggest(k.ctx, "ben", { name: "**Soda** {for} $& 🍺", emoji: "🍋" })).toContain('"🍋 Soda for $&"');
+  await k.press("ann", k.ids(k.sent[0])[0]);
+  clock += 24 * 3_600_000;
+  k.config.order.menu["🍋 Soda for $&"] = ["the owner's {for}"];
+  expect(menuOf(k.ctx)["🍋 Soda for $&"]).toEqual(["the owner's {for}"]);
+  for (let n = 0; n < 23; n++) k.config.order.menu[`🥤 ${n}`] = ["x {for}"];
+  expect(names(k)).toHaveLength(25);
 });
