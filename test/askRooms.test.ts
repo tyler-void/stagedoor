@@ -8,13 +8,15 @@ import { server } from "./fakeServer.ts";
 let turns: { role: string; text: string }[] = [];
 let message = "";
 let system = "";
+let offered: string[] = [];
 let call: (run: (name: string, input: unknown) => Promise<string>) => Promise<string> = async () => "fine";
 const real = await import("../bot/ai.ts");
 mock.module("../bot/ai.ts", () => ({
   ...real,
   aiReady: () => true,
-  writeWithTools: async (_ctx: unknown, _what: string, sys: string, t: typeof turns, msg: string, _tools: unknown, run: (name: string, input: unknown) => Promise<string>) => {
+  writeWithTools: async (_ctx: unknown, _what: string, sys: string, t: typeof turns, msg: string, tools: { name: string }[], run: (name: string, input: unknown) => Promise<string>) => {
     [system, turns, message] = [sys, t, msg];
+    offered = tools.map((x) => x.name);
     return { text: await call(run), calls: 0 };
   },
 }));
@@ -347,4 +349,45 @@ test("the question isn't a source for its own answer", async () => {
   const out = await chat(s, `<@${BOT}> bicycle`);
   expect(out.all).toContain("stolen in May");
   expect(out.all).not.toContain("bicycle please");
+});
+
+test("moving people: only for an administrator, only between rooms everyone here sees, and it says what really happened", async () => {
+  const s = server({ rooms: true });
+  const moves: string[] = [];
+  for (const id of ["ann", "ben"]) s.guild.members.cache.get(id).permissions = { has: () => id === "ann" };
+  const sit = (id: string, channelId: string, setChannel = async (to: any) => void moves.push(`${id}>${to.name}`)) => s.guild.voiceStates.cache.set(id, { id, channelId, setChannel, member: s.guild.members.cache.get(id) });
+  sit("ben", "9");
+  let said = "";
+  const move = (who: string[], room: string) => (call = async (run) => (said = await run("move_people", { who, room })));
+  move(["ben"], "locked");
+  await chat(s, `<@${BOT}> move ben`, { author: "ben" });
+  expect([offered.includes("move_people"), said, moves]).toEqual([false, "Refused: the person asking may not move people.", []]);
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(offered).toContain("move_people");
+  expect([said, moves]).toEqual(["ben: moved to <#7>", ["ben>locked table"]]);
+  move(["ben"], "Secret table");
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(said).toBe("No such room in the list.");
+  sit("ben", "10");
+  move(["ben", "nobody"], "Balcony");
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(said).toContain("ben: isn't in a room in the list");
+  sit("ben", "7", async () => { throw new Error("Missing Permissions"); });
+  move(["ben"], "<#9>");
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(said).toBe("ben: not moved (Missing Permissions)");
+  expect(moves).toHaveLength(1);
+});
+
+test("drinks: who ordered what reaches an answer only from channels its readers can see", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, order: { ...c.order, enabled: true } });
+  const at = s.ctx.now().getTime();
+  s.store.addOrder({ at: at - 1000, by: "ann", for: "ben", drink: "Tea", channelId: "1" });
+  s.store.addOrder({ at: at - 1000, by: "ann", for: "ann", drink: "Whisky", channelId: "3" });
+  s.store.addOrder({ at: at - 3 * 86_400_000, by: "ben", for: "ben", drink: "Milk", channelId: "1" });
+  await chat(s, `<@${BOT}> who ordered?`);
+  expect(message).toContain('Last 24 hours: 1 drinks.\n- <@ben> "ben": 1 (Tea (paid by <@ann> "ann"))\nLast 7 days: 2 drinks.\n- <@ben> "ben": 2');
+  expect(message).not.toContain("Whisky");
 });

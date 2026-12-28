@@ -1,0 +1,107 @@
+// The café's tab: every drink ordered is written down, and the guard has a word with whoever sits
+// down in voice without one. The word comes with the menu as buttons, and one to be left alone.
+//
+// A person hears it at most once in `againHours`, not at all if they were bought a drink in that time,
+// and never for a room that not everyone in the order channel can see.
+
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
+import type { Ctx, Feature } from "../context.ts";
+import { fill, pick } from "../logic.ts";
+import { roomsFrom } from "../visibility.ts";
+
+const HOUR = 3_600_000;
+const QUIET = "tab.quiet";
+/** When each person last heard it, and their drink buttons last worked. */
+const told = new Map<string, number>();
+const pressed = new Map<string, number>();
+
+const quiet = (ctx: Ctx) => new Set<string>(JSON.parse(ctx.store.get(QUIET) ?? "[]"));
+
+/** Writes a drink down and says the menu's line; the guard cheers up when it's for someone who's sitting. */
+export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; channelId: string }): string {
+  const c = ctx.config().order;
+  const since = ctx.now().getTime() - c.nag.againHours * HOUR;
+  const first = !ctx.store.orderedSince(o.for, since);
+  ctx.store.addOrder({ at: ctx.now().getTime(), ...o });
+  const line = fill(pick(c.menu[o.drink] ?? []) ?? "☕ Here you go: one {drink}.", { drink: o.drink, user: `<@${o.by}>`, for: `<@${o.for}>` });
+  const sitting = Boolean(ctx.guild().voiceStates.cache.get(o.for)?.channelId);
+  const happy = c.nag.enabled && first && sitting ? pick(c.nag.happy) : null;
+  return happy ? `${line}\n${fill(happy, { user: `<@${o.for}>`, drink: o.drink })}` : line;
+}
+
+function menuButtons(ctx: Ctx): ActionRowBuilder<ButtonBuilder>[] {
+  const buttons = [
+    ...Object.keys(ctx.config().order.menu).slice(0, 24).map((d) => new ButtonBuilder().setCustomId(`tab:d:${d}`.slice(0, 100)).setLabel(d.slice(0, 80)).setStyle(ButtonStyle.Secondary)),
+    new ButtonBuilder().setCustomId("tab:quiet").setLabel(ctx.config().order.nag.quiet.slice(0, 80)).setStyle(ButtonStyle.Danger),
+  ];
+  return Array.from({ length: Math.ceil(buttons.length / 5) }, (_, r) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(r * 5, r * 5 + 5)));
+}
+
+/** A word with someone who sat down a moment ago, if they still sit there without a drink. */
+export async function haveAWord(ctx: Ctx, userId: string): Promise<void> {
+  const c = ctx.config().order;
+  if (!c.enabled || !c.nag.enabled) return;
+  const guild = ctx.guild();
+  const seat = guild.voiceStates.cache.get(userId);
+  if (!seat?.channelId || !seat.member || seat.member.user.bot || seat.channelId === guild.afkChannelId) return;
+  const now = ctx.now().getTime();
+  const since = now - c.nag.againHours * HOUR;
+  if ((told.get(userId) ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId)) return;
+  if (!roomsFrom(guild, c.nag.channelId).some((r) => r.id === seat.channelId)) return;
+  const channel = guild.channels.cache.get(c.nag.channelId);
+  if (!channel?.isTextBased()) return ctx.log(`tab: channel ${c.nag.channelId} not found`);
+  told.set(userId, now);
+  for (const [id, at] of told) if (at <= since) told.delete(id);
+  await channel.send({ content: fill(pick(c.nag.lines) ?? "", { user: `<@${userId}>`, room: `<#${seat.channelId}>` }), components: menuButtons(ctx), allowedMentions: { users: [userId] } });
+}
+
+/** The tab in words, for the bot's answers: only drinks ordered where everyone who reads the answer can look. */
+export function tabFor(ctx: Ctx, visible: ReadonlySet<string>): string {
+  const now = ctx.now().getTime();
+  const all = ctx.store.ordersSince(now - 7 * 24 * HOUR).filter((o) => visible.has(o.channelId));
+  const name = (id: string) => {
+    const u = ctx.guild().members.cache.get(id)?.user;
+    return `<@${id}> "${u?.globalName ?? u?.username ?? "someone who left"}"`;
+  };
+  const per = (orders: typeof all) => {
+    const by = new Map<string, string[]>();
+    for (const o of orders) by.set(o.for, [...(by.get(o.for) ?? []), `${o.drink}${o.by === o.for ? "" : ` (paid by ${name(o.by)})`}`]);
+    return [...by].sort((a, b) => b[1].length - a[1].length).slice(0, 25).map(([id, drinks]) => `- ${name(id)}: ${drinks.length} (${drinks.slice(0, 5).join(", ")}${drinks.length > 5 ? ", …" : ""})`).join("\n");
+  };
+  const today = all.filter((o) => o.at >= now - 24 * HOUR);
+  return [`Last 24 hours: ${today.length} drinks.`, per(today), `Last 7 days: ${all.length} drinks.`, all.length > today.length ? per(all) : ""].filter(Boolean).join("\n");
+}
+
+export const tab: Feature = {
+  name: "tab",
+
+  button: {
+    prefix: "tab",
+    async run(ctx, i, value) {
+      const c = ctx.config().order;
+      if (value === "quiet") {
+        const who = quiet(ctx);
+        const on = !who.delete(i.user.id);
+        if (on) who.add(i.user.id);
+        ctx.store.set(QUIET, JSON.stringify([...who]));
+        await i.reply({ content: on ? c.nag.quietOn : c.nag.quietOff, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      const drink = Object.keys(c.menu).find((d) => `d:${d}` === value || (value.length >= 90 && `d:${d}`.startsWith(value)));
+      if (!c.enabled || !drink) return void (await i.reply({ content: "🫗 That's off the menu now.", flags: MessageFlags.Ephemeral }));
+      const now = ctx.now().getTime();
+      if (now - (pressed.get(i.user.id) ?? 0) < 20_000) return void (await i.reply({ content: "🥤 One at a time.", flags: MessageFlags.Ephemeral }));
+      pressed.set(i.user.id, now);
+      await i.reply({ content: serve(ctx, { by: i.user.id, for: i.user.id, drink, channelId: i.channelId }), allowedMentions: { parse: [] } });
+    },
+  },
+
+  attach(ctx) {
+    ctx.client.on(Events.VoiceStateUpdate, (before, now) => {
+      // Coming in from outside; walking from room to room isn't.
+      if (now.guild.id !== ctx.config().guildId || before.channelId || !now.channelId) return;
+      const { nag } = ctx.config().order;
+      if (nag.enabled) setTimeout(() => void haveAWord(ctx, now.id).catch((err) => ctx.log(`tab: ${(err as Error).message}`)), nag.afterSeconds * 1000);
+    });
+  },
+};

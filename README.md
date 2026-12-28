@@ -85,7 +85,7 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 | `gameRoles` | A message with a button per game: press to get that game's ping role |
 | `bestBrews` | Messages with enough ☕ reactions are copied to a hall-of-fame channel |
 | `greeter` | A random welcome line for each new member |
-| `order` | `/order` a drink from the café's menu, for yourself or someone else |
+| `order` | `/order` a drink from the café's menu, for yourself or someone else. `nag`: whoever sits down in voice without a drink gets a word in one channel, with the menu as buttons and one to be left alone; at most once in `againHours`, and only for rooms everyone there can see |
 | `customerOfTheDay` | Each morning, a role for one member who was around that week |
 | `table` | `/table`: one café table a week, and everyone leaves the rings of their own drink on it, in its colour, as is their name tag: one per hour in voice, darker after midnight, cups closer the more time people spent together. Rings never move once made. Café Wrapped carries the finished table (the scarf, where there's no table). Drawn in a process of its own; the dark edge imitates the coffee-ring effect (Deegan et al., Nature 389, 827, 1997) |
 | `status` | The bot's own status in the member list: a line from `busy` while people are in voice (`{n}` is how many), else one from `empty`; another each hour |

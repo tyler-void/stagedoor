@@ -86,6 +86,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS polls (message_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, question TEXT NOT NULL, ends_at INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS poll_options (message_id TEXT NOT NULL, id INTEGER NOT NULL, text TEXT NOT NULL, added_by TEXT, PRIMARY KEY (message_id, id));
       CREATE TABLE IF NOT EXISTS poll_votes (message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id INTEGER NOT NULL, PRIMARY KEY (message_id, user_id));
+      CREATE TABLE IF NOT EXISTS orders (at INTEGER NOT NULL, by_id TEXT NOT NULL, for_id TEXT NOT NULL, drink TEXT NOT NULL, channel_id TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS orders_at ON orders (at);
       CREATE TABLE IF NOT EXISTS optout (user_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS asks (at INTEGER NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS asks_channel ON asks (channel_id, at);
@@ -106,6 +108,21 @@ export class Store {
     this.db.exec("CREATE TABLE IF NOT EXISTS msg_rows (message_id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL)");
     const rows = this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM msg_rows").get()?.n ?? 0;
     if (rows === 0) this.db.exec("INSERT OR REPLACE INTO msg_rows (message_id, fts_rowid) SELECT message_id, rowid FROM msg_fts");
+  }
+
+  // ---- drinks
+
+  addOrder(o: { at: number; by: string; for: string; drink: string; channelId: string }) {
+    this.db.query("INSERT INTO orders (at, by_id, for_id, drink, channel_id) VALUES (?1, ?2, ?3, ?4, ?5)").run(o.at, o.by, o.for, o.drink, o.channelId);
+  }
+
+  orderedSince(userId: string, sinceMs: number): boolean {
+    return this.db.query("SELECT 1 FROM orders WHERE for_id = ?1 AND at >= ?2 LIMIT 1").get(userId, sinceMs) !== null;
+  }
+
+  /** Newest first. */
+  ordersSince(sinceMs: number): { at: number; by: string; for: string; drink: string; channelId: string }[] {
+    return this.db.query<{ at: number; by: string; for: string; drink: string; channelId: string }, [number]>("SELECT at, by_id AS by, for_id AS for, drink, channel_id AS channelId FROM orders WHERE at >= ?1 ORDER BY at DESC").all(sinceMs);
   }
 
   // ---- voice: night time, who sat with whom, unbroken sessions

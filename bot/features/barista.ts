@@ -5,14 +5,15 @@
 // read too (visibility.ts). /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
-import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, type PartialMessage, SlashCommandBuilder } from "discord.js";
+import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, PermissionFlagsBits, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
-import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
+import { ASK_TOOLS, findMember, line, MOVE_TOOL, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
-import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
+import { tabFor } from "./tab.ts";
 
 const asked = new Map<string, number[]>();
 let backfilling = false;
@@ -291,6 +292,40 @@ function roomsNow(ctx: Ctx, hereId: string): string {
   return `${taken.join("\n") || "(nobody is in a room you can speak of)"}${empty.length ? `\nEmpty: ${empty.slice(0, 40).join(", ")}` : ""}`;
 }
 
+/** Only an administrator may have people moved: they could do it by hand. */
+const mayMove = (ctx: Ctx, userId: string) => ctx.guild().members.cache.get(userId)?.permissions.has(PermissionFlagsBits.Administrator) ?? false;
+
+/** Moves people between rooms that everyone here can see. Says what happened to each, so the answer can't claim more. */
+async function movePeople(ctx: Ctx, askerId: string, hereId: string, input: unknown): Promise<string> {
+  if (!mayMove(ctx, askerId)) return "Refused: the person asking may not move people.";
+  const { who = [], room = "" } = (input ?? {}) as { who?: string[]; room?: string };
+  const guild = ctx.guild();
+  const rooms = roomsFrom(guild, hereId).filter((c) => channelAllowed(ctx, c));
+  const id = room.match(/^<#(\d+)>$/)?.[1];
+  const wanted = foldName(room);
+  const named = rooms.filter((r) => (id ? r.id === id : foldName(r.name) === wanted));
+  const found = named.length || id ? named : rooms.filter((r) => wanted.length >= 2 && foldName(r.name).includes(wanted));
+  if (found.length !== 1) return found.length ? `Which one: ${found.map((r) => r.name).join(", ")}?` : "No such room in the list.";
+  const to = found[0] as (typeof found)[number];
+  const done: string[] = [];
+  for (const name of [...new Set(who)].slice(0, 15)) {
+    try {
+      const m = findMember(ctx, name);
+      const seat = guild.voiceStates.cache.get(m.id);
+      if (!seat?.channelId || !rooms.some((r) => r.id === seat.channelId)) done.push(`${name}: isn't in a room in the list`);
+      else if (seat.channelId === to.id) done.push(`${name}: is there already`);
+      else {
+        await seat.setChannel(to, `asked for by ${guild.members.cache.get(askerId)?.user.username ?? askerId}`);
+        ctx.log(`move: ${m.user.username} to ${to.name}, asked for by ${askerId}`);
+        done.push(`${name}: moved to <#${to.id}>`);
+      }
+    } catch (err) {
+      done.push(`${name}: not moved (${(err as Error).message.slice(0, 100)})`);
+    }
+  }
+  return done.join("\n") || "Nobody was named.";
+}
+
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
 
@@ -354,7 +389,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
       selfKnowledge(ctx),
       "",
       q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
-      "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
+      "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
       "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
       "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
@@ -364,12 +399,13 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     [
       `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
-      `Voice rooms right now (live; you can see them, but not move or remove anyone):\n${roomsNow(ctx, q.channelId)}`,
+      `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
+      ...(c.order.enabled ? [`Drinks ordered at the café (counted since 2026-12-28; before that nobody wrote it down):\n${tabFor(ctx, visible)}`] : []),
       `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
       `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
     ].join("\n\n"),
-    ASK_TOOLS,
-    async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
+    mayMove(ctx, q.userId) ? [...ASK_TOOLS, MOVE_TOOL] : ASK_TOOLS,
+    async (name, input) => name === MOVE_TOOL.name ? movePeople(ctx, q.userId, q.channelId, input) : runAskTool(ctx, refs, visible, profile, name, input),
     4,
   );
   // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
