@@ -5,14 +5,15 @@
 // read too (visibility.ts). /forget-me deletes a member's messages from the index and stops
 // keeping them; /remember-me undoes that.
 
-import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, type PartialMessage, SlashCommandBuilder } from "discord.js";
+import { type AnyThreadChannel, ChannelType, DiscordAPIError, EmbedBuilder, Events, type GuildBasedChannel, type GuildTextBasedChannel, type Message, MessageFlags, MessageReferenceType, PermissionFlagsBits, type PartialMessage, SlashCommandBuilder } from "discord.js";
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
-import { ASK_TOOLS, line, namesOf, Refs, runAskTool } from "../askTools.ts";
+import { ASK_TOOLS, line, MOVE_TOOL, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
-import { ACHIEVEMENTS, dayKey, daysBefore, duration, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
-import { loadVisible } from "../visibility.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
+import { loadVisible, roomsFrom } from "../visibility.ts";
+import { tabFor } from "./tab.ts";
 
 const asked = new Map<string, number[]>();
 let backfilling = false;
@@ -265,6 +266,77 @@ function underLimit(ctx: Ctx, userId: string): boolean {
   return true;
 }
 
+/** Since when each person has been in their voice room; unknown for those who were there when the bot started. */
+const satDown = new Map<string, { channelId: string; at: number }>();
+
+/** Who sits in which voice room right now, as far as everyone who'll read the answer can see it too. */
+function roomsNow(ctx: Ctx, hereId: string): string {
+  const guild = ctx.guild();
+  const people = guild.voiceStates.cache.filter((v) => v.channelId && v.member && !v.member.user.bot);
+  const rooms = roomsFrom(guild, hereId).filter((c) => channelAllowed(ctx, c)).sort((a, b) => a.rawPosition - b.rawPosition);
+  if (rooms.length === 0) return "(you can't see any rooms from here right now)";
+  const taken: string[] = [];
+  const empty: string[] = [];
+  for (const room of rooms) {
+    const here = people.filter((v) => v.channelId === room.id);
+    if (here.size === 0) {
+      empty.push(room.name);
+      continue;
+    }
+    const who = here.map((v) => {
+      const since = satDown.get(v.id);
+      const notes = [since?.channelId === room.id ? `for ${duration((ctx.now().getTime() - since.at) / 1000)}` : "", v.deaf ? "deafened" : v.mute ? "muted" : "", v.streaming ? "sharing their screen" : ""].filter(Boolean);
+      return `<@${v.id}> "${v.member?.user.globalName ?? v.member?.user.username}"${notes.length ? ` (${notes.join(", ")})` : ""}`;
+    });
+    taken.push(`- <#${room.id}> "${room.name}"${room.id === guild.afkChannelId ? " (the AFK room)" : ""}: ${who.join(", ")}`);
+  }
+  return `${taken.join("\n") || "(nobody is in the rooms you can see)"}${empty.length ? `\nEmpty: ${empty.slice(0, 40).join(", ")}` : ""}`;
+}
+
+/** Only an administrator may have people moved: they could do it by hand. */
+const mayMove = (ctx: Ctx, userId: string) => ctx.guild().members.cache.get(userId)?.permissions.has(PermissionFlagsBits.Administrator) ?? false;
+
+/** Moves people between rooms that everyone here can see. Says what happened to each, so the answer can't claim more. */
+async function movePeople(ctx: Ctx, askerId: string, hereId: string, input: unknown): Promise<string> {
+  if (!mayMove(ctx, askerId)) return "Refused: the person asking may not move people.";
+  const { who = [], room = "" } = (input ?? {}) as { who?: string[]; room?: string };
+  const guild = ctx.guild();
+  const rooms = roomsFrom(guild, hereId).filter((c) => channelAllowed(ctx, c));
+  // Names must match as a whole: a near miss would move somebody else.
+  const same = (a: string | null | undefined, b: string) => Boolean(a) && (a!.trim().toLowerCase() === b.trim().toLowerCase() || (foldName(b) !== "" && foldName(a!) === foldName(b)));
+  const id = room.match(/^<#(\d+)>$/)?.[1];
+  const named = rooms.filter((r) => (id ? r.id === id : same(r.name, room)));
+  const found = named.length || id ? named : rooms.filter((r) => foldName(room).length >= 2 && foldName(r.name).includes(foldName(room)));
+  if (found.length !== 1) return found.length ? `Which one: ${found.map((r) => r.name).join(", ")}?` : "No such room in the list.";
+  const to = found[0] as (typeof found)[number];
+  const seated = [...guild.voiceStates.cache.values()].filter((v) => v.member && !v.member.user.bot && rooms.some((r) => r.id === v.channelId));
+  const done: string[] = [];
+  const names = [...new Set(who)];
+  for (const name of names.slice(0, 15)) {
+    const tag = name.match(/^<@!?(\d+)>$/)?.[1];
+    const plain = name.replace(/^@/, "");
+    const hits = seated.filter((v) => (tag ? v.id === tag : [v.member!.displayName, v.member!.nickname, v.member!.user.globalName, v.member!.user.username].some((n) => same(n, plain))));
+    const seat = hits[0];
+    if (hits.length !== 1 || !seat) {
+      done.push(hits.length ? `${name}: more than one (${hits.map((v) => `<@${v.id}>`).join(", ")}), nobody moved` : `${name}: nobody by exactly that name sits in a room in the list`);
+      continue;
+    }
+    if (seat.channelId === to.id) {
+      done.push(`<@${seat.id}>: is there already`);
+      continue;
+    }
+    try {
+      await seat.setChannel(to, `asked for by ${guild.members.cache.get(askerId)?.user.username ?? askerId}`);
+      ctx.log(`move: ${seat.member!.user.username} to ${to.name}, asked for by ${askerId}`);
+      done.push(`<@${seat.id}>: moved to <#${to.id}>`);
+    } catch (err) {
+      done.push(`<@${seat.id}>: not moved (${(err as Error).message.slice(0, 100)})`);
+    }
+  }
+  if (names.length > 15) done.push(`Not done, too many at once: ${names.slice(15).join(", ")}`);
+  return done.join("\n") || "Nobody was named.";
+}
+
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
 
@@ -284,7 +356,7 @@ type HasMessages = { messages: { fetch(options: { limit: number }): Promise<Read
 async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sources: string[]; calls: number; count: number; question: string }> {
   const c = ctx.config();
   const guild = ctx.guild();
-  const refs = new Refs();
+  const refs = new Refs(q.chat?.messageId);
   // Worked out once per question. Channels excluded since they were indexed don't count either.
   const visible = new Set([...(await loadVisible(ctx, q.channelId))].filter((id) => {
     const channel = guild.channels.cache.get(id);
@@ -313,7 +385,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
 
   // A head start: a first keyword search, and the channel's latest messages.
   const query = searchQuery(plainQuestion);
-  const first = query ? ctx.store.findMessages({ within: visible, query, limit: 10 }).map((e) => line(ctx, refs, e, visible)) : [];
+  const first = query ? refs.others(ctx.store.findMessages({ within: visible, query, limit: 11 })).slice(0, 10).map((e) => line(ctx, refs, e, visible)) : [];
   const live = here && q.channel && "messages" in q.channel ? await (q.channel as HasMessages).messages.fetch({ limit: 15 }).catch(() => null) : null;
   const recent = live
     ? [...live.values()]
@@ -328,7 +400,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
       selfKnowledge(ctx),
       "",
       q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
-      "Each question comes with profiles of the people it's about (the bot's own records: reliable), the channel's latest messages, and a first keyword search. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
+      "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
       "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
       "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
@@ -338,11 +410,13 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     [
       `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
+      `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
+      ...(c.order.enabled ? [`Drinks ordered at the café (counted since 2026-12-28; before that nobody wrote it down):\n${tabFor(ctx, visible)}`] : []),
       `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
       `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
     ].join("\n\n"),
-    ASK_TOOLS,
-    async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
+    mayMove(ctx, q.userId) ? [...ASK_TOOLS, MOVE_TOOL] : ASK_TOOLS,
+    async (name, input) => name === MOVE_TOOL.name ? movePeople(ctx, q.userId, q.channelId, input) : runAskTool(ctx, refs, visible, profile, name, input),
     4,
   );
   // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
@@ -472,6 +546,11 @@ export const barista: Feature = {
     ctx.client.on(Events.MessageCreate, (m) => {
       keep(ctx, m);
       void onCalled(ctx, m).catch((err) => ctx.log(`mention: ${(err as Error).message}`));
+    });
+    ctx.client.on(Events.VoiceStateUpdate, (before, now) => {
+      if (now.guild.id !== ctx.config().guildId || before.channelId === now.channelId) return;
+      if (now.channelId) satDown.set(now.id, { channelId: now.channelId, at: ctx.now().getTime() });
+      else satDown.delete(now.id);
     });
     ctx.client.on(Events.MessageUpdate, (_old, m) => {
       if (!m.partial) keep(ctx, m);

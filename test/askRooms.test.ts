@@ -8,13 +8,15 @@ import { server } from "./fakeServer.ts";
 let turns: { role: string; text: string }[] = [];
 let message = "";
 let system = "";
+let offered: string[] = [];
 let call: (run: (name: string, input: unknown) => Promise<string>) => Promise<string> = async () => "fine";
 const real = await import("../bot/ai.ts");
 mock.module("../bot/ai.ts", () => ({
   ...real,
   aiReady: () => true,
-  writeWithTools: async (_ctx: unknown, _what: string, sys: string, t: typeof turns, msg: string, _tools: unknown, run: (name: string, input: unknown) => Promise<string>) => {
+  writeWithTools: async (_ctx: unknown, _what: string, sys: string, t: typeof turns, msg: string, tools: { name: string }[], run: (name: string, input: unknown) => Promise<string>) => {
     [system, turns, message] = [sys, t, msg];
+    offered = tools.map((x) => x.name);
     return { text: await call(run), calls: 0 };
   },
 }));
@@ -318,4 +320,142 @@ test("what was said, without the tag", () => {
   expect(calledWith("<@9>  giữ xe  <@!9> giùm", ["9"], false)).toBe("giữ xe giùm");
   expect(calledWith("<@99> hi", ["9"], false)).toBeNull();
   expect(calledWith("ok", ["9"], true)).toBe("ok");
+});
+
+test("who sits where: rooms all readers can see, locked ones too, never a hidden room or who's in it", async () => {
+  const s = server({ rooms: true });
+  const sit = (id: string, channelId: string, more = {}) => s.guild.voiceStates.cache.set(id, { id, channelId, member: { user: { bot: id === "bot", username: id, globalName: `${id}!` } }, ...more });
+  sit("ann", "7", { mute: true });
+  sit("ben", "9", { streaming: true });
+  sit("bot", "9");
+  await chat(s, `<@${BOT}> who is here`);
+  expect(message).toContain('- <#7> "locked table": <@ann> "ann!" (muted)\n- <#9> "Balcony": <@ben> "ben!" (sharing their screen)');
+  expect(message).not.toMatch(/Secret|<@bot>/);
+  sit("ann", "10");
+  await chat(s, `<@${BOT}> and ann?`);
+  expect(message).not.toMatch(/Secret|<#10>|"ann!"/);
+  expect(message).toContain("Empty: locked table");
+  await chat(s, `<@${BOT}> and ann?`, { channelId: "3" });
+  expect(message).toContain('<#10> "Secret table": <@ann>');
+  await ask(s, "who is here?");
+  expect(message).toContain('<#9> "Balcony": <@ben>');
+});
+
+test("the question isn't a source for its own answer", async () => {
+  const s = server();
+  say(s.store, `m${next}`, "1", "bicycle please");
+  say(s.store, "old", "1", "bicycle stolen in May");
+  call = async (run) => run("search_messages", { keywords: "bicycle", author: null, channel: null, after: null, before: null, limit: 25 });
+  const out = await chat(s, `<@${BOT}> bicycle`);
+  expect(out.all).toContain("stolen in May");
+  expect(out.all).not.toContain("bicycle please");
+});
+
+test("moving people: only for an administrator, only between rooms everyone here sees, and it says what really happened", async () => {
+  const s = server({ rooms: true });
+  const moves: string[] = [];
+  for (const id of ["ann", "ben"]) s.guild.members.cache.get(id).permissions = { has: (p: bigint) => p === (id === "ann" ? P.Administrator : P.MoveMembers) }; // Ben may move people by hand; that's not enough
+  const sit = (id: string, channelId: string, setChannel = async (to: any) => void moves.push(`${id}>${to.name}`)) => s.guild.voiceStates.cache.set(id, { id, channelId, setChannel, member: s.guild.members.cache.get(id) });
+  sit("ben", "9");
+  let said = "";
+  const move = (who: string[], room: string) => (call = async (run) => (said = await run("move_people", { who, room })));
+  move(["ben"], "locked");
+  await chat(s, `<@${BOT}> move ben`, { author: "ben" });
+  expect([offered.includes("move_people"), said, moves]).toEqual([false, "Refused: the person asking may not move people.", []]);
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(offered).toContain("move_people");
+  expect([said, moves]).toEqual(["<@ben>: moved to <#7>", ["ben>locked table"]]);
+  move(["ben"], "Secret table");
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(said).toBe("No such room in the list.");
+  sit("ben", "10");
+  move(["ben", "nobody"], "Balcony");
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(said).toContain("ben: nobody by exactly that name sits in a room in the list");
+  sit("ben", "7", async () => { throw new Error("Missing Permissions"); });
+  move(["ben"], "<#9>");
+  await chat(s, `<@${BOT}> move ben`, { author: "ann" });
+  expect(said).toBe("<@ben>: not moved (Missing Permissions)");
+  // Never somebody else, by half a name or by one that's only symbols; and it says who it was.
+  const ben = s.guild.members.cache.get("ben");
+  sit("ben", "7");
+  for (const [real, asked] of [["Kha", "Khanh Nguyen"], ["Khanh Nguyen", "Khanh"], ["★★", "Khanh"], ["★★", "☆"]] as const) {
+    ben.displayName = ben.user.username = real;
+    move([asked], "Balcony");
+    await chat(s, `<@${BOT}> move them`, { author: "ann" });
+    expect(said).toContain("nobody by exactly that name");
+  }
+  expect(moves).toHaveLength(1);
+  move(["★★"], "balcony");
+  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  expect(said).toBe("<@ben>: moved to <#9>");
+  // A room by half a name that fits two is asked about; an excluded one doesn't exist.
+  move(["★★"], "lo");
+  s.guild.channels.cache.get("9").name = "locked balcony";
+  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  expect(said).toContain("Which one");
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, ai: { ...c.ai, index: { ...c.ai.index, excludeChannels: ["9"] } } });
+  move(["★★"], "locked balcony");
+  await chat(s, `<@${BOT}> move them`, { author: "ann" });
+  expect(said).toBe("No such room in the list.");
+  expect(moves).toHaveLength(2);
+});
+
+test("drinks: who ordered what reaches an answer only from channels its readers can see", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, order: { ...c.order, enabled: true } });
+  const at = s.ctx.now().getTime();
+  s.store.addOrder({ at: at - 1000, by: "ann", for: "ben", drink: "Tea", channelId: "1" });
+  s.store.addOrder({ at: at - 1000, by: "ann", for: "ann", drink: "Whisky", channelId: "3" });
+  s.store.addOrder({ at: at - 3 * 86_400_000, by: "ben", for: "ben", drink: "Milk", channelId: "1" });
+  await chat(s, `<@${BOT}> who ordered?`);
+  expect(message).toContain('Last 24 hours: 1 drinks.\n- <@ben> "ben": 1 (Tea (paid by <@ann> "ann"))\nLast 7 days: 2 drinks.\n- <@ben> "ben": 2');
+  expect(message).not.toContain("Whisky");
+});
+
+test("when the member list won't load, no room is named at all, and nobody is moved", async () => {
+  const s = server({ rooms: true, cached: ["ann"], memberCount: 3, fetchMembers: async () => { throw new Error("timed out"); } });
+  s.guild.members.cache.get("ann").permissions = { has: () => true };
+  let said = "";
+  s.guild.voiceStates.cache.set("ann", { id: "ann", channelId: "10", setChannel: async () => {}, member: s.guild.members.cache.get("ann") });
+  call = async (run) => (said = await run("move_people", { who: ["ann"], room: "Balcony" }));
+  await chat(s, `<@${BOT}> who is here`, { channelId: "6", author: "ann" });
+  expect(message).toContain("(you can't see any rooms from here right now)");
+  expect(message).not.toMatch(/Secret|Balcony|locked table/);
+  expect(said).toBe("No such room in the list.");
+});
+
+test("excluded rooms stay out of the list; how long someone sits is counted from when they came", async () => {
+  const s = server({ rooms: true });
+  let now = Date.UTC(2026, 11, 28);
+  s.ctx.now = () => new Date(now);
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, ai: { ...c.ai, index: { ...c.ai.index, excludeChannels: ["7"] } } });
+  const sit = (id: string, channelId: string) => s.guild.voiceStates.cache.set(id, { id, channelId, member: { user: { bot: false, username: id } } });
+  sit("ann", "7");
+  sit("ben", "9");
+  const heard: ((before: any, now: any) => void)[] = [];
+  s.ctx.client = { user: { id: BOT }, on: (e: string, f: any) => void (e === "voiceStateUpdate" && heard.push(f)) };
+  barista.attach!(s.ctx);
+  const go = (id: string, from: string | null, to: string | null, guild = c.guildId) => heard[0]!({ channelId: from }, { id, channelId: to, guild: { id: guild } });
+  go("ben", null, "9");
+  now += 600_000;
+  go("ben", "9", "9"); // muted, not moved
+  go("ben", null, "9", "another server");
+  await chat(s, `<@${BOT}> who is here`);
+  expect(message).toContain('<@ben> "ben" (for 10m)');
+  expect(message).not.toContain("locked table");
+  go("ben", "9", null);
+  await chat(s, `<@${BOT}> who is here`);
+  expect(message).toContain('<@ben> "ben"\n');
+});
+
+test("asked for one message, the question itself doesn't take its place", async () => {
+  const s = server();
+  say(s.store, "old", "1", "bicycle stolen", "ben");
+  s.store.indexMessage({ messageId: `m${next}`, channelId: "1", authorId: "ben", author: "ben", at: 2000, content: "my last bicycle message?" });
+  call = async (run) => run("read_messages", { author: "ben", channel: null, after: null, before: null, order: "newest", limit: 1 });
+  expect((await chat(s, `<@${BOT}> my last bicycle message?`)).all).toContain("bicycle stolen");
 });

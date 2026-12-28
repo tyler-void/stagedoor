@@ -33,7 +33,12 @@ export interface BotConfig {
   gameRoles: { enabled: boolean; channelId: string; title: string; description: string; roles: { roleId: string; label: string; emoji?: string }[] };
   bestBrews: { enabled: boolean; channelId: string; emoji: string; threshold: number };
   greeter: { enabled: boolean; channelId: string; lines: string[] };
-  order: { enabled: boolean; menu: Record<string, string[]> };
+  /**
+   * /order. `nag`: whoever sits down in voice without a drink gets a word (`lines`: {user}, {room}) in
+   * `channelId`, with the menu as buttons, at most once in `againHours`; `happy` is said when they order.
+   * `quiet` is the button to be left alone, `quietOn` and `quietOff` its answers.
+   */
+  order: { enabled: boolean; menu: Record<string, string[]>; nag: { enabled: boolean; channelId: string; afterSeconds: number; againHours: number; lines: string[]; happy: string[]; quiet: string; quietOn: string; quietOff: string } };
   customerOfTheDay: { enabled: boolean; roleId: string; channelId: string; hour: number; activeDays: number; lines: string[] };
   /** Badges for voice and chat habits, announced when earned; /achievements lists them. */
   achievements: { enabled: boolean; channelId: string | null };
@@ -96,7 +101,16 @@ const DEFAULTS: BotConfig = {
   gameRoles: { enabled: false, channelId: "", title: "Pick your games", description: "Press a button to get pinged for that game; press it again to stop.", roles: [] },
   bestBrews: { enabled: false, channelId: "", emoji: "☕", threshold: 5 },
   greeter: { enabled: false, channelId: "", lines: ["Welcome to {server}, {user}! ☕"] },
-  order: { enabled: false, menu: {} },
+  order: {
+    enabled: false,
+    menu: {},
+    nag: {
+      enabled: false, channelId: "", afterSeconds: 60, againHours: 3,
+      lines: ["{user}, you're sitting in {room} without a drink. What will it be?"],
+      happy: ["That's more like it, {user}. Stay as long as you like."],
+      quiet: "🔕 Leave me alone", quietOn: "Fine. Press it again if you miss me.", quietOff: "I'm watching you again.",
+    },
+  },
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
   nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
@@ -178,6 +192,15 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     id("greeter.channelId", c.greeter.channelId);
     if (!c.greeter.lines.length) problems.push("greeter.lines needs at least one line");
   }
+  if (!isPlain(c.order.nag)) problems.push("order.nag must be an object");
+  else if (c.order.enabled && c.order.nag.enabled) {
+    const n = c.order.nag;
+    if (!SNOWFLAKE.test(n.channelId)) problems.push("order.nag.channelId must be a channel ID");
+    if (!(n.afterSeconds >= 0 && n.afterSeconds <= 3600)) problems.push("order.nag.afterSeconds must be 0 to 3600");
+    if (!(n.againHours > 0)) problems.push("order.nag.againHours must be more than 0");
+    for (const key of ["lines", "happy"] as const) if (!Array.isArray(n[key]) || (key === "lines" && n[key].length === 0) || n[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`order.nag.${key} must be a list of lines`);
+    for (const key of ["quiet", "quietOn", "quietOff"] as const) if (typeof n[key] !== "string" || !n[key].trim()) problems.push(`order.nag.${key} must be a text`);
+  }
   if (c.order.enabled) {
     const drinks = Object.keys(c.order.menu);
     if (drinks.length === 0 || drinks.length > 25) problems.push("order.menu needs 1-25 drinks");
@@ -257,6 +280,7 @@ export function scopeToChannels(input: BotConfig): { config: BotConfig; notes: s
   off("customer of the day", c.customerOfTheDay.enabled, () => (c.customerOfTheDay.enabled = false));
   off("announcements outside the test channels", c.beans.announceChannelId !== null && !allowed.has(c.beans.announceChannelId), () => (c.beans.announceChannelId = null));
   off("achievement posts outside the test channels", c.achievements.channelId !== null && !allowed.has(c.achievements.channelId), () => (c.achievements.channelId = null));
+  off("the guard's nagging outside the test channels", c.order.nag.enabled && !allowed.has(c.order.nag.channelId), () => (c.order.nag.enabled = false));
   off("best-brews outside the test channels", c.bestBrews.enabled && !allowed.has(c.bestBrews.channelId), () => (c.bestBrews.enabled = false));
   off("Café Wrapped outside the test channels", c.wrapped.enabled && !allowed.has(c.wrapped.channelId), () => (c.wrapped.enabled = false));
   off("evening topics outside the test channels", c.evening.enabled && !allowed.has(c.evening.channelId), () => (c.evening.enabled = false));

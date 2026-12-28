@@ -3,6 +3,7 @@
 
 import { Events, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
+import { serve } from "./tab.ts";
 import { dayKey, daysBefore, fill, hourIn, pick } from "../logic.ts";
 
 async function pickCustomerOfTheDay(ctx: Ctx) {
@@ -56,11 +57,9 @@ export const cafe: Feature = {
 
   command: {
     async order(ctx, i) {
-      const menu = ctx.config().order.menu;
       const drink = i.options.getString("drink", true);
       const forUser = i.options.getUser("for");
-      const line = pick(menu[drink] ?? []) ?? "☕ Here you go: one {drink}.";
-      const text = fill(line, { drink, user: `${i.user}`, for: forUser ? `${forUser}` : `${i.user}` });
+      const text = serve(ctx, { by: i.user.id, for: forUser?.id ?? i.user.id, drink, channelId: i.channelId });
       await i.reply({ content: forUser ? `${text}\n-# 🎁 a treat from ${i.user}` : text, allowedMentions: { users: forUser ? [forUser.id] : [] } });
     },
   },
