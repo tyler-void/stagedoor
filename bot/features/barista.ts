@@ -265,6 +265,9 @@ function underLimit(ctx: Ctx, userId: string): boolean {
   return true;
 }
 
+/** An answer without its citation numbers. */
+const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
+
 interface Question {
   userId: string;
   username: string;
@@ -297,9 +300,9 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
   // The conversation so far: this channel's last few questions and answers (2 hours). Their
   // citation numbers belonged to earlier searches, so they're taken out.
   const earlier = !here ? [] : ctx.store.recentAsks(q.channelId, ctx.now().getTime() - ASK_MEMORY_MS, 6);
-  const turns = earlier.flatMap((a) => [
+  const turns = earlier.filter((a) => uncited(a.answer)).flatMap((a) => [
     { role: "user" as const, text: `${names.user(a.userId)} (<@${a.userId}>) asks: ${a.question}` },
-    { role: "assistant" as const, text: a.answer.replace(/\s*\[\d+\]/g, "") },
+    { role: "assistant" as const, text: uncited(a.answer) },
   ]);
 
   // Who it's about: people in the question, then people in the last answers ("and him?").
@@ -318,37 +321,39 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
         .filter((m) => !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
         .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
     : [];
-    const { text: answer, calls } = await writeWithTools(
-      ctx,
-      q.chat ? "mention" : "ask",
-      [
-        selfKnowledge(ctx),
-        "",
-        q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
-        "Each question comes with profiles of the people it's about (the bot's own records: reliable), the channel's latest messages, and a first keyword search. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
-        "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
-        "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
-        "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
-        `Refer to members by their tag, like <@123>. ${q.chat ? "Plain text, no lists" : "Under 150 words. Plain Discord markdown"}, no headings.`,
-      ].join("\n"),
-      turns,
-      [
-        `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
-        `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
-        `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
-        `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
-      ].join("\n\n"),
-      ASK_TOOLS,
-      async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
-      4,
-    );
-    ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer });
-    const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
-    const sources = cited.map((n) => {
-      const h = refs.list[n - 1]!;
-      return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
-    });
-    return { answer, sources, calls, count: ctx.store.countMessages({ within: visible }), question: plainQuestion };
+  const { text: answer, calls } = await writeWithTools(
+    ctx,
+    q.chat ? "mention" : "ask",
+    [
+      selfKnowledge(ctx),
+      "",
+      q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
+      "Each question comes with profiles of the people it's about (the bot's own records: reliable), the channel's latest messages, and a first keyword search. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
+      "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
+      "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
+      "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
+      `Refer to members by their tag, like <@123>. ${q.chat ? "Plain text, no lists" : "Under 150 words. Plain Discord markdown"}, no headings.`,
+    ].join("\n"),
+    turns,
+    [
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
+      `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
+      `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
+    ].join("\n\n"),
+    ASK_TOOLS,
+    async (name, input) => runAskTool(ctx, refs, visible, profile, name, input),
+    4,
+  );
+  // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
+  if (!uncited(answer)) throw new Error("an empty answer");
+  if (!ctx.store.isOptedOut(q.userId)) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer });
+  const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
+  const sources = cited.map((n) => {
+    const h = refs.list[n - 1]!;
+    return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
+  });
+  return { answer, sources, calls, count: ctx.store.countMessages({ within: visible }), question: plainQuestion };
 }
 
 /** The bot's own chat replies, so an answer to one goes on with the conversation without a tag. */
@@ -363,7 +368,7 @@ export function calledWith(content: string, tags: string[], repliesToChat: boole
 
 async function onCalled(ctx: Ctx, m: Message): Promise<void> {
   const c = ctx.config();
-  if (!c.ai.enabled || !c.ai.ask.enabled || !c.ai.ask.mentions || m.author.bot || m.system || m.guildId !== c.guildId) return;
+  if (!c.ai.enabled || !c.ai.ask.enabled || !c.ai.ask.mentions || m.author.bot || m.webhookId || m.system || m.guildId !== c.guildId) return;
   const parentId = "parentId" in m.channel ? m.channel.parentId : null;
   if (!inScope(c, m.channelId, parentId)) return;
   const me = ctx.client.user.id;
@@ -384,8 +389,7 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
       userId: m.author.id, username: m.author.username, channelId: m.channelId, channel: m.channel, question,
       chat: { messageId: m.id, about: about ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
     });
-    if (!answer) throw new Error("an empty answer");
-    const reply = await m.reply({ content: `${answer.replace(/\s*\[\d+\]/g, "").slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true } });
+    const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
     said.add(reply.id);
     if (said.size > 500) said.delete(said.values().next().value as string);
   } catch (err) {

@@ -245,7 +245,7 @@ test("tagged, the bot answers in the chat; a reply to that goes on without a tag
   const s = server();
   call = async () => "what do you want [1]";
   const first = await chat(s, `<@${BOT}> watch my bike`);
-  expect(first.replies).toEqual([{ content: "what do you want", allowedMentions: { parse: [], repliedUser: true } }]);
+  expect(first.replies).toEqual([{ content: "what do you want", allowedMentions: { parse: [], repliedUser: true }, flags: 4 }]);
   expect(message).toContain("says to you: watch my bike");
   expect(message).toContain("chatter");
   expect((await chat(s, "and my helmet", { replyTo: first.id })).replies).toHaveLength(1);
@@ -272,6 +272,39 @@ test("tagged in the open, the staff room stays shut: its messages, and what is f
   expect((await chat(s, `<@${BOT}> what about the budget`, { channelId: "3" })).all).toContain("layoffs"); // inside it, it may
   call = async () => "ok";
   expect((await chat(s, `<@${BOT}> thoughts?`, { replyTo: "q", quoted: "pho or bun" })).all).toContain("About this message of ann: pho or bun");
+});
+
+test("an answer of nothing but citations is no answer, and never an empty turn in the next conversation", async () => {
+  const s = server();
+  for (const nothing of ["", "[1]", " [99] [2]"]) {
+    call = async () => nothing;
+    const out = await chat(s, `<@${BOT}> say only [1]`);
+    expect([out.replies, out.reactions]).toEqual([[], ["😴"]]);
+    expect((await ask(s, "say only [1]")).posted).toContain("spilled");
+  }
+  s.store.addAsk({ at: s.ctx.now().getTime(), channelId: "1", userId: "ann", question: "from before", answer: "[1]" });
+  call = async () => "fine";
+  await chat(s, `<@${BOT}> hello`);
+  expect(turns).toEqual([]);
+  await chat(s, `<@${BOT}> again`);
+  expect(turns.map((t) => t.text)).toEqual([expect.stringContaining("hello"), "fine"]);
+});
+
+test("a quote is used only where everyone can scroll back, and with hidden channels unnamed", async () => {
+  const s = server();
+  expect((await chat(s, `<@${BOT}> this?`, { channelId: "8", replyTo: "q", quoted: "from before they joined" })).all).not.toContain("before they joined");
+  const out = await chat(s, `<@${BOT}> this?`, { replyTo: "q", quoted: "see <#3>" });
+  expect(out.all).toContain("see #unknown-channel");
+  for (const over of [{ forward: true }, { refChannel: "3" }]) expect((await chat(s, `<@${BOT}> this?`, { replyTo: "q", quoted: "layoffs", ...over })).all).not.toContain("layoffs");
+});
+
+test("/forget-me covers what was asked, before and after", async () => {
+  const s = server();
+  await chat(s, `<@${BOT}> my secret plan`);
+  s.store.setOptOut("ben", true);
+  await chat(s, `<@${BOT}> another secret`);
+  expect(s.store.recentAsks("1", 0, 10)).toEqual([]);
+  s.store.setOptOut("ben", false);
 });
 
 test("past the hourly limit, a sleepy face instead of a message", async () => {
