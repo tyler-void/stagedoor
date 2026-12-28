@@ -57,7 +57,7 @@ export interface BotConfig {
    */
   nicknames: { enabled: boolean; format: string; windowDays: number; hour: number; exclude: string[]; pinned: Record<string, Pin>; command: string };
   /** /table: the week in voice as coffee rings on one table, and Café Wrapped's picture when it's on. {week} in `title` is the week's number. Needs voice tracking. */
-  table: { enabled: boolean; maxPeople: number; title: string };
+  table: { enabled: boolean; maxPeople: number; title: string; /** The parking ticket of the week's last guest, on Café Wrapped's table only. {name} in `note` is theirs. */ lastOut: { enabled: boolean; title: string; note: string } };
   /** /scarf: the week in voice as a knitted scarf; Café Wrapped's picture when there's no table. Needs voice tracking. */
   scarf: { enabled: boolean };
   /** The bot's own status: a line from `busy` while people are in voice ({n} is how many), else one from `empty`. Another line each hour. */
@@ -124,7 +124,7 @@ const DEFAULTS: BotConfig = {
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
   achievements: { enabled: false, channelId: null },
   nicknames: { enabled: false, format: "{n}", windowDays: 30, hour: 0, exclude: [], pinned: {}, command: "ladder" },
-  table: { enabled: false, maxPeople: 12, title: "Table 1, week {week}" },
+  table: { enabled: false, maxPeople: 12, title: "Table 1, week {week}", lastOut: { enabled: false, title: "PARKING TICKET", note: "{name} · last out" } },
   scarf: { enabled: false },
   status: { enabled: false, busy: ["☕ {n} in the café"], empty: ["🪑 The café is empty"] },
   occasions: {},
@@ -268,6 +268,8 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
   }
   if (c.status.enabled) for (const key of ["busy", "empty"] as const) if (!Array.isArray(c.status[key]) || c.status[key].length === 0 || c.status[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`status.${key} needs at least one line of text`);
   if (c.table.enabled && !(Number.isInteger(c.table.maxPeople) && c.table.maxPeople >= 1 && c.table.maxPeople <= 12)) problems.push("table.maxPeople must be 1 to 12");
+  if (!isPlain(c.table.lastOut)) problems.push("table.lastOut must be an object");
+  else for (const key of ["title", "note"] as const) if (typeof c.table.lastOut[key] !== "string" || !c.table.lastOut[key].trim()) problems.push(`table.lastOut.${key} must be a text`);
   if (!isPlain(c.occasions)) problems.push('occasions must be an object of "12-24" or "lunar 1-1" to a name');
   else for (const [day, name] of Object.entries(c.occasions)) {
     if (!/^(\d\d-\d\d|lunar \d{1,2}-\d{1,2})$/.test(day)) problems.push(`occasions["${day}"]: write days as "12-24" or "lunar 1-1"`);

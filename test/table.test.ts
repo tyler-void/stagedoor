@@ -229,7 +229,7 @@ test("drawing gets none of the bot's environment, and the words fit however many
   for (let n = 0; n < 60; n++) c.store.add(`1000000000000000${String(n).padStart(3, "0")}`, "2026-12-22", { voiceSeconds: (2 + n / 60) * H });
   const spawn = spyOn(Bun, "spawn");
   try {
-    const t = await weekTable(c.ctx, { fresh: true });
+    const t = await weekTable(c.ctx, { finished: true });
     const options = spawn.mock.calls[0]![1] as { env: unknown; timeout: number };
     expect(options.env).toEqual({}); // not toMatchObject: an empty object there matches any environment
     expect(options.timeout).toBe(30_000);
