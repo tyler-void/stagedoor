@@ -2,7 +2,7 @@
 // everyone who can read the answer could also have read the message where it was written. Anything
 // that can't be worked out (a deleted channel, a member list that won't load) counts as not visible.
 
-import { type AnyThreadChannel, ChannelType, type Guild, type GuildBasedChannel, type GuildMember, PermissionFlagsBits, type Role } from "discord.js";
+import { type AnyThreadChannel, ChannelType, type Guild, type GuildBasedChannel, type GuildMember, PermissionFlagsBits, type Role, type VoiceBasedChannel } from "discord.js";
 import type { Ctx } from "./context.ts";
 
 type Place = GuildBasedChannel | AnyThreadChannel;
@@ -17,16 +17,33 @@ function canRead(place: Place, who: GuildMember | Role): boolean {
   return !place.isVoiceBased() || p.has(PermissionFlagsBits.Connect);
 }
 
-/** Every channel and thread whose messages may be used in an answer posted in `hereId`, that one included. */
-export function visibleFrom(guild: Guild, hereId: string): Set<string> {
-  const here = guild.channels.cache.get(hereId);
-  const out = new Set<string>();
-  if (!here) return out;
+/** Everyone who can read an answer posted in `here`, and @everyone where that's open. */
+function readersOf(guild: Guild, here: Place): (GuildMember | Role)[] {
   const sees = (who: GuildMember | Role) => here.permissionsFor(who)?.has(PermissionFlagsBits.ViewChannel) ?? false;
   const readers: (GuildMember | Role)[] = [...guild.members.cache.filter((m) => !m.user.bot && sees(m)).values()];
   // The answer stays up: in an open channel, whoever joins later reads it too.
   const everyone = guild.roles.everyone;
   if (sees(everyone)) readers.push(everyone);
+  return readers;
+}
+
+/**
+ * The voice rooms whose company may be named in an answer posted in `hereId`: those all its readers
+ * see in their own channel list. A locked room counts, since Discord shows who sits in it.
+ */
+export function roomsFrom(guild: Guild, hereId: string): VoiceBasedChannel[] {
+  const here = guild.channels.cache.get(hereId);
+  const readers = here ? readersOf(guild, here) : [];
+  if (readers.length === 0) return [];
+  return [...guild.channels.cache.values()].filter((c): c is VoiceBasedChannel => c.isVoiceBased() && readers.every((r) => c.permissionsFor(r)?.has(PermissionFlagsBits.ViewChannel) ?? false));
+}
+
+/** Every channel and thread whose messages may be used in an answer posted in `hereId`, that one included. */
+export function visibleFrom(guild: Guild, hereId: string): Set<string> {
+  const here = guild.channels.cache.get(hereId);
+  const out = new Set<string>();
+  if (!here) return out;
+  const readers = readersOf(guild, here);
   if (readers.length === 0) return out;
   // The place itself too: where history can't be scrolled back, an answer doesn't quote it either.
   if (readers.every((r) => canRead(here, r))) out.add(hereId);

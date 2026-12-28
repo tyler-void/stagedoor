@@ -319,3 +319,32 @@ test("what was said, without the tag", () => {
   expect(calledWith("<@99> hi", ["9"], false)).toBeNull();
   expect(calledWith("ok", ["9"], true)).toBe("ok");
 });
+
+test("who sits where: rooms all readers can see, locked ones too, never a hidden room or who's in it", async () => {
+  const s = server({ rooms: true });
+  const sit = (id: string, channelId: string, more = {}) => s.guild.voiceStates.cache.set(id, { id, channelId, member: { user: { bot: id === "bot", username: id, globalName: `${id}!` } }, ...more });
+  sit("ann", "7", { mute: true });
+  sit("ben", "9", { streaming: true });
+  sit("bot", "9");
+  await chat(s, `<@${BOT}> who is here`);
+  expect(message).toContain('- <#7> "locked table": <@ann> "ann!" (muted)\n- <#9> "Balcony": <@ben> "ben!" (sharing their screen)');
+  expect(message).not.toMatch(/Secret|<@bot>/);
+  sit("ann", "10");
+  await chat(s, `<@${BOT}> and ann?`);
+  expect(message).not.toMatch(/Secret|<#10>|"ann!"/);
+  expect(message).toContain("Empty: locked table");
+  await chat(s, `<@${BOT}> and ann?`, { channelId: "3" });
+  expect(message).toContain('<#10> "Secret table": <@ann>');
+  await ask(s, "who is here?");
+  expect(message).toContain('<#9> "Balcony": <@ben>');
+});
+
+test("the question isn't a source for its own answer", async () => {
+  const s = server();
+  say(s.store, `m${next}`, "1", "bicycle please");
+  say(s.store, "old", "1", "bicycle stolen in May");
+  call = async (run) => run("search_messages", { keywords: "bicycle", author: null, channel: null, after: null, before: null, limit: 25 });
+  const out = await chat(s, `<@${BOT}> bicycle`);
+  expect(out.all).toContain("stolen in May");
+  expect(out.all).not.toContain("bicycle please");
+});

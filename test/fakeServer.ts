@@ -8,13 +8,14 @@ const READ = [P.ViewChannel, P.ReadMessageHistory, P.Connect];
 export type Who = "everyone" | "ann" | "ben" | "bot";
 
 /** Ann is staff, Ben isn't, and a bot sees everything. Each channel lists who can read it. */
-export function server(options: { cached?: Who[]; memberCount?: number; fetchMembers?: () => Promise<unknown>; archived?: string[] } = {}) {
+export function server(options: { cached?: Who[]; memberCount?: number; fetchMembers?: () => Promise<unknown>; archived?: string[]; rooms?: boolean } = {}) {
   const everyone = { id: "everyone" };
   const person = (id: Who) => ({ id, displayName: id, nickname: null, user: { id, username: id, globalName: null, bot: id === "bot" } });
   const channels = new Collection<string, any>();
   const make = (id: string, name: string, readers: Who[], more: { type?: ChannelType; parentId?: string; perms?: (who: Who) => bigint[] } = {}) => ({
     id,
     name,
+    rawPosition: Number(id),
     type: more.type ?? ChannelType.GuildText,
     parentId: more.parentId ?? null,
     isThread: () => more.type === ChannelType.PrivateThread || more.type === ChannelType.PublicThread,
@@ -31,6 +32,7 @@ export function server(options: { cached?: Who[]; memberCount?: number; fetchMem
     make("5", "surprise party", all, { type: ChannelType.PrivateThread, parentId: "1" }),
     make("6", "members only", ["ann", "ben", "bot"]), // everyone here today, but not whoever joins next
     make("7", "locked table", [], { type: ChannelType.GuildVoice, perms: (w) => (w === "ann" ? READ : [P.ViewChannel, P.ReadMessageHistory]) }),
+    ...(options.rooms ? [make("9", "Balcony", all, { type: ChannelType.GuildVoice }), make("10", "Secret table", staff, { type: ChannelType.GuildVoice })] : []),
     make("8", "no history", [], { perms: () => [P.ViewChannel] }),
   ]) channels.set(c.id, c);
   const cached = options.cached ?? ["ann", "ben", "bot"];
@@ -40,6 +42,7 @@ export function server(options: { cached?: Who[]; memberCount?: number; fetchMem
     id: "g",
     memberCount: options.memberCount ?? cached.length,
     roles: { everyone, cache: new Collection() },
+    voiceStates: { cache: new Collection() },
     members: { cache: members, fetch: options.fetchMembers ?? (async () => void members.set("ben", person("ben"))) },
     channels: {
       cache: channels,
