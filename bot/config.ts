@@ -38,7 +38,7 @@ export interface BotConfig {
    * `channelId`, with the menu as buttons, at most once in `againHours`; `happy` is said when they order.
    * `quiet` is the button to be left alone, `quietOn` and `quietOff` its answers.
    */
-  order: { enabled: boolean; menu: Record<string, string[]>; nag: { enabled: boolean; channelId: string; afterSeconds: number; againHours: number; lines: string[]; happy: string[]; quiet: string; quietOn: string; quietOff: string } };
+  order: { enabled: boolean; menu: Record<string, string[]>; nag: { enabled: boolean; channelId: string; afterSeconds: number; againHours: number; lines: string[]; happy: string[]; quiet: string; quietOn: string; quietOff: string }; /** Members ask the bot for new drinks; administrators and `roleIds` decide in `channelId`. Texts: {user}, {drink}, {drinks}; `lines` are said when one is ordered and the AI wrote none. */ suggest: { enabled: boolean; channelId: string; roleIds: string[]; card: string; yes: string; no: string; off: string; saidYes: string; saidNo: string; saidOff: string; notYours: string; done: string; onMenu: string; lines: string[] } };
   customerOfTheDay: { enabled: boolean; roleId: string; channelId: string; hour: number; activeDays: number; lines: string[] };
   /** Badges for voice and chat habits, announced when earned; /achievements lists them. */
   achievements: { enabled: boolean; channelId: string | null };
@@ -109,6 +109,12 @@ const DEFAULTS: BotConfig = {
       lines: ["{user}, you're sitting in {room} without a drink. What will it be?"],
       happy: ["That's more like it, {user}. Stay as long as you like."],
       quiet: "🔕 Leave me alone", quietOn: "Fine. Press it again if you miss me.", quietOff: "I'm watching you again.",
+    },
+    suggest: {
+      enabled: false, channelId: "", roleIds: [],
+      card: "🧪 {user} would like **{drink}** on the menu.", yes: "✅ Put it on", no: "❌ No", off: "🗑️ Take it off",
+      saidYes: "✅ {user} said yes: from tomorrow.", saidNo: "❌ {user} said no.", saidOff: "🗑️ {user} took it off the menu.",
+      notYours: "That's not for you to decide.", done: "That's decided already.", onMenu: "🆕 New on the menu: {drinks}.", lines: ["{drink} for {for}."],
     },
   },
   customerOfTheDay: { enabled: false, roleId: "", channelId: "", hour: 9, activeDays: 7, lines: ["🌟 Today's customer of the day is {user}!"] },
@@ -201,6 +207,14 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     for (const key of ["lines", "happy"] as const) if (!Array.isArray(n[key]) || (key === "lines" && n[key].length === 0) || n[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`order.nag.${key} must be a list of lines`);
     for (const key of ["quiet", "quietOn", "quietOff"] as const) if (typeof n[key] !== "string" || !n[key].trim()) problems.push(`order.nag.${key} must be a text`);
   }
+  if (!isPlain(c.order.suggest)) problems.push("order.suggest must be an object");
+  else if (c.order.enabled && c.order.suggest.enabled) {
+    const { enabled, channelId, roleIds, lines, ...texts } = c.order.suggest;
+    if (!SNOWFLAKE.test(channelId)) problems.push("order.suggest.channelId must be a channel ID");
+    if (!Array.isArray(roleIds) || roleIds.some((r) => !SNOWFLAKE.test(r))) problems.push("order.suggest.roleIds must be role IDs");
+    if (!Array.isArray(lines) || lines.length === 0 || lines.some((l) => typeof l !== "string" || !l.includes("{for}"))) problems.push("order.suggest.lines need {for}");
+    for (const [key, text] of Object.entries(texts)) if (typeof text !== "string" || !text.trim()) problems.push(`order.suggest.${key} must be a text`);
+  }
   if (c.order.enabled) {
     const drinks = Object.keys(c.order.menu);
     if (drinks.length === 0 || drinks.length > 25) problems.push("order.menu needs 1-25 drinks");
@@ -281,6 +295,7 @@ export function scopeToChannels(input: BotConfig): { config: BotConfig; notes: s
   off("announcements outside the test channels", c.beans.announceChannelId !== null && !allowed.has(c.beans.announceChannelId), () => (c.beans.announceChannelId = null));
   off("achievement posts outside the test channels", c.achievements.channelId !== null && !allowed.has(c.achievements.channelId), () => (c.achievements.channelId = null));
   off("the guard's nagging outside the test channels", c.order.nag.enabled && !allowed.has(c.order.nag.channelId), () => (c.order.nag.enabled = false));
+  off("ideas for drinks outside the test channels", c.order.suggest.enabled && !allowed.has(c.order.suggest.channelId), () => (c.order.suggest.enabled = false));
   off("best-brews outside the test channels", c.bestBrews.enabled && !allowed.has(c.bestBrews.channelId), () => (c.bestBrews.enabled = false));
   off("Café Wrapped outside the test channels", c.wrapped.enabled && !allowed.has(c.wrapped.channelId), () => (c.wrapped.enabled = false));
   off("evening topics outside the test channels", c.evening.enabled && !allowed.has(c.evening.channelId), () => (c.evening.enabled = false));

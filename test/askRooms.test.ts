@@ -249,6 +249,7 @@ test("tagged, the bot answers in the chat; a reply to that goes on without a tag
   const first = await chat(s, `<@${BOT}> watch my bike`);
   expect(first.replies).toEqual([{ content: "what do you want", allowedMentions: { parse: [], repliedUser: true }, flags: 4 }]);
   expect(message).toContain("says to you: watch my bike");
+  expect(system).toContain("What you can't do, whoever asks");
   expect(message).toContain("chatter");
   expect((await chat(s, "and my helmet", { replyTo: first.id })).replies).toHaveLength(1);
   expect((await chat(s, "<@&role9>")).replies).toHaveLength(1);
@@ -486,9 +487,10 @@ test("what it can do, by role: from the live roles and settings, and only what's
   const c = s.ctx.config();
   s.ctx.config = () => ({ ...c, beans: { ...c.beans, enabled: true, windowDays: 30, ranks: [{ name: "Regular", beans: 30, roleId: "r" }] }, order: { ...c.order, enabled: true, nag: { ...c.order.nag, enabled: true, channelId: "77" } } });
   const text = selfKnowledge(s.ctx);
-  expect(text).toContain("- Owner: may do everything on the server by hand; may also have you move people between voice rooms.\n- Waiter: may by hand: move people between voice rooms or out of voice, delete others' messages.\n- Regular: a café rank, given by you for 30 beans in 30 days.\n- Nobody special: no special powers.");
+  expect(text).toContain("- Owner: may do everything on the server by hand; may also have you move people between voice rooms, up to 15 at a time.\n- Waiter: may by hand: move people between voice rooms or out of voice, delete others' messages.\n- Regular: a café rank, given by you for 30 beans in 30 days.\n- Nobody special: nothing special by hand.");
   expect(text).not.toMatch(/Some bot|everyone:|\/scarf|Wrapped/);
   expect(text).toContain("in <#77>, at most once in 3 hours");
   s.ctx.config = () => c;
-  expect(selfKnowledge(s.ctx)).not.toMatch(/\/order|\/beans|<#77>/);
+  expect(selfKnowledge(s.ctx)).not.toMatch(/\/order|\/beans|<#77>|who ordered|leaderboards/);
+  expect(selfKnowledge(s.ctx)).toContain("What you can't do, whoever asks: kick, ban");
 });

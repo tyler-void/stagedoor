@@ -3,6 +3,7 @@
 
 import { Events, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
+import { menuWith } from "./drinks.ts";
 import { serve } from "./tab.ts";
 import { dayKey, daysBefore, fill, hourIn, pick } from "../logic.ts";
 
@@ -38,7 +39,7 @@ export const cafe: Feature = {
 
   commands(config) {
     if (!config.order.enabled) return [];
-    const drinks = Object.keys(config.order.menu);
+    const drinks = Object.keys(menuWith(config));
     return [
       new SlashCommandBuilder()
         .setName("order")
