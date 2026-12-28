@@ -13,6 +13,7 @@ import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
+import { ladderTop } from "./nicknames.ts";
 import { tabFor } from "./tab.ts";
 
 const asked = new Map<string, number[]>();
@@ -337,6 +338,25 @@ async function movePeople(ctx: Ctx, askerId: string, hereId: string, input: unkn
   return done.join("\n") || "Nobody was named.";
 }
 
+/** What /leaderboard shows anyone, for this week and the last 30 days, and today's nickname ladder. */
+function standings(ctx: Ctx): string {
+  const c = ctx.config();
+  const who = (id: string) => {
+    const u = ctx.guild().members.cache.get(id)?.user;
+    return `<@${id}> "${u?.globalName ?? u?.username ?? "someone who left"}"`;
+  };
+  const board = (title: string, days: number) => {
+    const rows = ctx.store.leaderboard(daysBefore(ctx.now(), c.timeZone, days - 1), 15);
+    return rows.length ? `${title}:\n${rows.map((r, n) => `${n + 1}. ${who(r.userId)}: ${r.beans} beans, ${duration(r.voiceSeconds)} in voice, ${r.messages} messages`).join("\n")}` : "";
+  };
+  const top = ladderTop(ctx, 10);
+  return [
+    board("Leaderboard, last 7 days (most beans first)", 7),
+    board("Leaderboard, last 30 days", 30),
+    top.length ? `Nickname ladder today, best first (a running joke of the server: whoever has the lowest number is the best at what the nickname says):\n${top.map((t) => `- "${t.nick}": ${who(t.userId)}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
 
@@ -400,7 +420,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
       selfKnowledge(ctx),
       "",
       q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
-      "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
+      "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the leaderboards and the nickname ladder, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
       "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
       "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
@@ -411,6 +431,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
       `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
+      ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),
       ...(c.order.enabled ? [`Drinks ordered at the café (counted since 2026-12-28; before that nobody wrote it down):\n${tabFor(ctx, visible)}`] : []),
       `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
       `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,

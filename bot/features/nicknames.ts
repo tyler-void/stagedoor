@@ -164,6 +164,18 @@ function nicknameChanged(ctx: Ctx, m: GuildMember) {
   }
 }
 
+/** The top of the ladder as it stands today, best first, for the bot's answers. Empty when it's off or hasn't run. */
+export function ladderTop(ctx: Ctx, count: number): { userId: string; nick: string }[] {
+  const n = ctx.config().nicknames;
+  if (!n.enabled) return [];
+  const out = optedOut(ctx);
+  return Object.entries(numbersNow(ctx))
+    .filter(([id]) => !out.has(id) && ctx.guild().members.cache.has(id))
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, count)
+    .map(([userId, place]) => ({ userId, nick: ladderNick(n.format, place) }));
+}
+
 /** One line for /beans: their place, and how far the next one up is. Null when the ladder is off. */
 export function ladderLine(ctx: Ctx, userId: string): string | null {
   const c = ctx.config();
