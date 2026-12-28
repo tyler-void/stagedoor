@@ -400,6 +400,7 @@ export function ordersMove(message: string, people: { id: string; names: string[
   if (!ORDER.verbs.has(bare(words.shift()))) return false;
   // "tối" and "sáng" would fold to directions: a time of day, not a way.
   if (words.some((w) => !ORDER.to.has(bare(w)) && ORDER.to.has(foldName(w)))) return false;
+  if (words.some((w, k) => bare(w) === "toi" && bare(words[k + 1]) === "qua")) return false; // "tối qua", last night, typed without accents
   let rest = foldName(words.join(" "));
   /** Takes `part` off the front of the rest, as whole words. */
   const take = (part: string) => {

@@ -569,14 +569,14 @@ test("what counts as an order: the whole message, with every person and the room
   const bar = { id: "31", name: "🍸 Bar" };
   const tea = { id: "32", name: "Phòng Trà" };
   const orders = (text: string, people = [zit], room = bar) => ordersMove(text, people, room);
-  for (const yes of ["kéo Zit qua Bar", "chú ơi kéo thằng Zit qua bar đi", "bảo vệ ơi, kéo Zit qua Bar", "này chú kéo Zit lên Bar", "chú bảo vệ ơi làm ơn kéo Zit về Bar", "kéo Zit tới Bar", "kéo Zit đến Bar", "keo Zit ve bar", "Kéo <@21> qua <#31> giùm nha chú", "keo zit vo bar", "kéo zit qua bar".normalize("NFD"), "move Zit to Bar please", "lôi zitzang1905 xuống phòng Bar", "kéo cả đám qua Bar", "move everyone over to Bar"]) expect([yes, orders(yes)]).toEqual([yes, true]);
+  for (const yes of ["kéo Zit qua Bar", "chú ơi kéo thằng Zit qua bar đi", "bảo vệ ơi, kéo Zit qua Bar", "này chú kéo Zit lên Bar", "chú bảo vệ ơi làm ơn kéo Zit về Bar", "kéo Zit tới Bar", "keo Zit toi Bar", "kéo Zit đến Bar", "keo Zit ve bar", "Kéo <@21> qua <#31> giùm nha chú", "keo zit vo bar", "kéo zit qua bar".normalize("NFD"), "move Zit to Bar please", "lôi zitzang1905 xuống phòng Bar", "kéo cả đám qua Bar", "move everyone over to Bar"]) expect([yes, orders(yes)]).toEqual([yes, true]);
   for (const no of [
     // not told to, or told not to
     "không kéo Zit qua Bar", "ko kéo Zit nữa", "chưa kéo Zit đâu", "khong keo Zit", "không move Zit", "đừng kéo Zit qua Bar", "don't move Zit to Bar", "kéo Zit qua Bar không", "kéo Zit qua Bar chưa",
     // asked, told about, or quoted
     "ai kéo Zit xuống Bar vậy", "hồi nãy ai move Zit?", "why did you pull Zit away?", "kéo Zit qua Bar?", "tao kéo Zit qua Bar rồi", "kéo Zit qua Bar hồi nãy", '"kéo Zit qua Bar"', "nó nói kéo Zit qua Bar", "> kéo Zit qua Bar",
     // another time, somebody else's word, or crossed out
-    "kéo Zit tối qua Bar", "kéo Zit sáng mai Bar", "chú bảo kéo Zit qua Bar", "nay chú kéo Zit qua Bar", "kéo Zit qua Bar ❌", "~~kéo Zit qua Bar~~", "`kéo Zit qua Bar`", "'kéo Zit qua Bar'", "‘kéo Zit qua Bar’", "kéo Zit qua Bar？", "0kéo Zit qua Bar",
+    "kéo Zit tối qua Bar", "keo Zit toi qua Bar", "kéo Zit sáng mai Bar", "chú bảo kéo Zit qua Bar", "nay chú kéo Zit qua Bar", "kéo Zit qua Bar ❌", "~~kéo Zit qua Bar~~", "`kéo Zit qua Bar`", "'kéo Zit qua Bar'", "‘kéo Zit qua Bar’", "kéo Zit qua Bar？", "0kéo Zit qua Bar",
     // another meaning
     "chú chuyển khoản cho Zit chưa", "Zit đưa tiền chưa chú", "mọi người chuyển khoản tiền net chưa chú", "đưa menu cho tất cả coi", "send all the news", "send everyone the news", "tối nay ai kéo rank cho cả đám", "đợi Zit qua Bar", "doi Zit qua Bar", "Zit nói chuyện gì vậy",
     // not this person, or not this room
