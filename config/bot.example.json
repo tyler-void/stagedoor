@@ -232,7 +232,12 @@
   "table": {
     "enabled": true,
     "maxPeople": 12,
-    "title": "Bàn số 1, tuần {week}"
+    "title": "Bàn số 1, tuần {week}",
+    "lastOut": {
+      "enabled": false,
+      "title": "VÉ GIỮ XE",
+      "note": "{name} · về cuối"
+    }
   },
   "scarf": {
     "enabled": true

@@ -337,6 +337,27 @@ export function placeLabels(clouds: Box[], sizes: { w: number; h: number }[], ta
   return placed;
 }
 
+/**
+ * Where a slip of paper goes (its middle): beside its owner's rings, as near as it can get, and rather
+ * on those than on anyone else's. Never on a name or the title (`taken`): null when there's no room.
+ */
+export function placeSlip(clouds: Box[], who: number, size: { w: number; h: number }, taken: Box[]): { x: number; y: number } | null {
+  const { w, h } = size;
+  const own = clouds[who] as Box;
+  let best: { cost: number; x: number; y: number } | null = null;
+  for (let x = 24; x <= WIDTH - w - 24; x += 12) {
+    for (let y = 24; y <= HEIGHT - h - 24; y += 12) {
+      const spot = { x, y, w, h };
+      if (taken.some((b) => overlap(spot, b))) continue;
+      const gap = Math.hypot(Math.max(own.x - x - w, x - own.x - own.w, 0), Math.max(own.y - y - h, y - own.y - own.h, 0));
+      const others = Math.min(1, clouds.reduce((sum, b, k) => sum + (k === who ? 0 : shared(spot, b)), 0) / (w * h)); // piles overlap: it can't cover more than all of itself
+      const cost = gap / 60 + others * 3 + Math.max(0, shared(spot, own) / (w * h) - 0.15) * 2;
+      if (!best || cost < best.cost) best = { cost, x: x + w / 2, y: y + h / 2 };
+    }
+  }
+  return best && { x: best.x, y: best.y };
+}
+
 /** The outline of someone's rings. */
 export function cloudOf(rings: Ring[]): Box {
   const x = Math.min(...rings.map((r) => r.x - r.r));
