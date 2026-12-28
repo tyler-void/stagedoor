@@ -201,7 +201,7 @@ test("store: the message index finds by words without accents, forgets on reques
 
 test("config: nested settings keep their defaults when only some are given", () => {
   const c = parseConfig({ guildId: "100000000000000000", ai: { enabled: true, ask: { perUserPerHour: 3 }, $note: "x" } });
-  expect(c.ai.ask).toEqual({ enabled: true, perUserPerHour: 3, snippets: 20 });
+  expect(c.ai.ask).toEqual({ enabled: true, mentions: false, perUserPerHour: 3, snippets: 20 });
   expect(c.ai.model).toBe("claude-haiku-5-5");
   expect(c.ai.pricesPerMillion.output).toBe(0.5);
   expect(() => parseConfig({ guildId: "100000000000000000", ai: { enabled: true, dailyBudgetUsd: 0 } })).toThrow("dailyBudgetUsd");

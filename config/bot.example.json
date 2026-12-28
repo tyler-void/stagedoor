@@ -217,6 +217,7 @@
     "language": "Vietnamese, casual like friends texting each other, with a bit of English gaming slang; reply in English if the member wrote in English",
     "ask": {
       "enabled": true,
+      "mentions": true,
       "perUserPerHour": 10,
       "snippets": 20
     },
