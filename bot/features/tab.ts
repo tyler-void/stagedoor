@@ -6,12 +6,13 @@
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
-import { fill, pick } from "../logic.ts";
+import { fill, pick, usualOf } from "../logic.ts";
 import { clockIn } from "./beans.ts";
 import { menuOf } from "./drinks.ts";
-import { loadMembers, roomsFrom } from "../visibility.ts";
+import { loadMembers, loadVisible, roomsFrom } from "../visibility.ts";
 
 const HOUR = 3_600_000;
+const USUAL_MS = 30 * 24 * HOUR;
 const QUIET = "tab.quiet";
 /** When each person last heard it; kept, so a restart doesn't make him start over. */
 const TOLD = "tab.told";
@@ -36,10 +37,15 @@ export function serve(ctx: Ctx, o: { by: string; for: string; drink: string; cha
   return [line, happy ? fill(happy, { user: `<@${o.for}>`, drink: o.drink }) : "", clockIn(ctx, o.by)?.replace(/^/, "-# ") ?? ""].filter(Boolean).join("\n");
 }
 
-function menuButtons(ctx: Ctx): ActionRowBuilder<ButtonBuilder>[] {
+/** The menu as buttons, with this person's usual first. Whoever presses that one just orders the drink. */
+function menuButtons(ctx: Ctx, usual: string | null): ActionRowBuilder<ButtonBuilder>[] {
+  const { nag } = ctx.config().order;
+  const button = (d: string, label: string, style: ButtonStyle) => new ButtonBuilder().setCustomId(`tab:d:${d}`.slice(0, 100)).setLabel(label.slice(0, 80)).setStyle(style);
+  const drinks = Object.keys(menuOf(ctx)).filter((d) => d !== usual).map((d) => button(d, d, ButtonStyle.Secondary));
+  if (usual) drinks.unshift(button(usual, fill(nag.usual, { drink: usual }), ButtonStyle.Success));
   const buttons = [
-    ...Object.keys(menuOf(ctx)).slice(0, 24).map((d) => new ButtonBuilder().setCustomId(`tab:d:${d}`.slice(0, 100)).setLabel(d.slice(0, 80)).setStyle(ButtonStyle.Secondary)),
-    new ButtonBuilder().setCustomId("tab:quiet").setLabel(ctx.config().order.nag.quiet.slice(0, 80)).setStyle(ButtonStyle.Danger),
+    ...drinks.slice(0, 24),
+    new ButtonBuilder().setCustomId("tab:quiet").setLabel(nag.quiet.slice(0, 80)).setStyle(ButtonStyle.Danger),
   ];
   return Array.from({ length: Math.ceil(buttons.length / 5) }, (_, r) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(r * 5, r * 5 + 5)));
 }
@@ -55,12 +61,18 @@ export async function haveAWord(ctx: Ctx, userId: string): Promise<void> {
   const since = now - c.nag.againHours * HOUR;
   if ((toldAt(ctx)[userId] ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId)) return;
   if (!(await loadMembers(ctx)) || !roomsFrom(guild, c.nag.channelId).some((r) => r.id === seat.channelId)) return;
+  // Their usual shows in this channel, so it's counted only from orders everyone here could see.
+  let usual: string | null = null;
+  if (c.nag.usual) {
+    const visible = await loadVisible(ctx, c.nag.channelId);
+    usual = usualOf(ctx.store.ordersSince(now - USUAL_MS).filter((o) => visible.has(o.channelId)), userId, Object.keys(menuOf(ctx)));
+  }
   const told = toldAt(ctx);
   if ((told[userId] ?? 0) > since) return; // they came in twice, and the other one got here first
   const channel = guild.channels.cache.get(c.nag.channelId);
   if (!channel?.isTextBased()) return ctx.log(`tab: channel ${c.nag.channelId} not found`);
   ctx.store.set(TOLD, JSON.stringify({ ...Object.fromEntries(Object.entries(told).filter(([, at]) => at > since)), [userId]: now }));
-  await channel.send({ content: fill(pick(c.nag.lines) ?? "", { user: `<@${userId}>`, room: `<#${seat.channelId}>` }), components: menuButtons(ctx), allowedMentions: { users: [userId] } });
+  await channel.send({ content: fill(pick(c.nag.lines) ?? "", { user: `<@${userId}>`, room: `<#${seat.channelId}>` }), components: menuButtons(ctx, usual), allowedMentions: { users: [userId] } });
 }
 
 /** The tab in words, for the bot's answers: only drinks ordered where everyone who reads the answer can look. */

@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import { parseConfig } from "../bot/config.ts";
+import { usualOf } from "../bot/logic.ts";
 import { haveAWord, serve, tab } from "../bot/features/tab.ts";
 import { loadMembers } from "../bot/visibility.ts";
 import { server } from "./fakeServer.ts";
@@ -115,3 +116,43 @@ test("the nagging's settings are checked", () => {
   expect(() => parseConfig({ guildId: "100000000000000000", order: { enabled: true, menu: { Tea: ["x"] }, nag: { enabled: true, againHours: 0 } } })).toThrow(/channelId[\s\S]*againHours/);
   expect(() => parseConfig({ guildId: "100000000000000000", order: { enabled: true, menu: { Tea: ["x"] }, nag: { enabled: true, channelId: "100000000000000001", quiet: "", happy: [""] } } })).toThrow(/happy[\s\S]*quiet/);
 });
+
+test("the usual: three of their own orders, still on the menu, the latest on a tie", () => {
+  const order = (drink: string, at: number, by = "ben", to = "ben") => ({ at, by, for: to, drink });
+  const menu = ["Tea", "Milk"];
+  const tea = [1, 2, 3].map((n) => order("Tea", n));
+  expect(usualOf(tea.slice(1), "ben", menu)).toBeNull();
+  expect(usualOf(tea, "ben", menu)).toBe("Tea");
+  expect(usualOf(tea, "ann", menu)).toBeNull();
+  expect(usualOf([...tea, ...[4, 5, 6].map((n) => order("Milk", n))], "ben", menu)).toBe("Milk");
+  expect(usualOf([...[4, 5, 6].map((n) => order("Milk", n)), ...tea, order("Tea", 0)], "ben", menu)).toBe("Tea"); // more beats later
+  expect(usualOf([...tea, ...[4, 5, 6, 7].map((n) => order("Beer", n))], "ben", menu)).toBe("Tea"); // off the menu
+  expect(usualOf([...tea.slice(1), order("Tea", 9, "ann")], "ben", menu)).toBeNull(); // bought by someone else
+  expect(usualOf([...tea.slice(1), order("Tea", 9, "ben", "ann")], "ben", menu)).toBeNull(); // bought for someone else
+});
+
+test("a regular's usual comes first on the menu, once, and orders like any other; counted only where everyone here can look", async () => {
+  const menu = Object.fromEntries(["Tea", "Milk", ...Array.from({ length: 23 }, (_, n) => `D${n}`)].map((d) => [d, ["{drink} for {for}"]])); // 25 drinks
+  const asked = async (usual: string, channelId: string, drink: string, ago = 24 * HOUR) => {
+    const c = cafe({ usual });
+    c.config.order.menu = menu;
+    for (let n = 0; n < 3; n++) c.store.addOrder({ at: clock - ago - n, by: "ben", for: "ben", drink, channelId });
+    c.sit("ben", "9");
+    await haveAWord(c.ctx, "ben");
+    const rows = c.sent[0].components.map((r: any) => r.toJSON().components);
+    return { c, rows, all: rows.flat().map((b: any) => [b.custom_id, b.label, b.style]) };
+  };
+  const { c, rows, all } = await asked("🔁 Again: {drink}", "1", "D22"); // the 25th: without a usual there's no room for it
+  expect(all[0]).toEqual(["tab:d:D22", "🔁 Again: D22", 3]);
+  expect(all[1]).toEqual(["tab:d:Tea", "Tea", 2]);
+  expect([rows.length, all.length, new Set(all.map((b: any) => b[0])).size, all.at(-1)[0]]).toEqual([5, 25, 25, "tab:quiet"]);
+  expect((await c.press("ann", "d:D22")).content).toContain("D22 for <@ann>"); // whoever presses it orders it for themselves
+  const early = (await asked("🔁 {drink}", "1", "Milk")).all.map((b: any) => b[0]);
+  expect([early.slice(0, 3), early.filter((id: string) => id === "tab:d:Milk").length]).toEqual([["tab:d:Milk", "tab:d:Tea", "tab:d:D0"], 1]);
+  const plain = (await asked("", "1", "Milk")).all;
+  expect(plain[0]).toEqual(["tab:d:Tea", "Tea", 2]);
+  expect((await asked("🔁 {drink}", "3", "Milk")).all).toEqual(plain); // ordered in the staff room
+  expect((await asked("🔁 {drink}", "1", "Milk", 31 * 24 * HOUR)).all).toEqual(plain); // too long ago
+  for (const usual of ["🔁 Again", 5]) expect(() => cafe({ usual })).toThrow("order.nag.usual");
+});
+

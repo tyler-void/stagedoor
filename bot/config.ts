@@ -40,7 +40,7 @@ export interface BotConfig {
    * `channelId`, with the menu as buttons, at most once in `againHours`; `happy` is said when they order.
    * `quiet` is the button to be left alone, `quietOn` and `quietOff` its answers.
    */
-  order: { enabled: boolean; menu: Record<string, string[]>; nag: { enabled: boolean; channelId: string; afterSeconds: number; againHours: number; lines: string[]; happy: string[]; quiet: string; quietOn: string; quietOff: string }; /** Members ask the bot for new drinks; administrators and `roleIds` decide in `channelId`. Texts: {user}, {drink}, {drinks}; `lines` are said when one is ordered and the AI wrote none. */ suggest: { enabled: boolean; channelId: string; roleIds: string[]; card: string; yes: string; no: string; off: string; saidYes: string; saidNo: string; saidOff: string; notYours: string; done: string; onMenu: string; lines: string[] } };
+  order: { enabled: boolean; menu: Record<string, string[]>; nag: { enabled: boolean; channelId: string; afterSeconds: number; againHours: number; lines: string[]; happy: string[]; /** The label on the button with someone's usual drink, {drink} in it; empty: no such button. */ usual: string; quiet: string; quietOn: string; quietOff: string }; /** Members ask the bot for new drinks; administrators and `roleIds` decide in `channelId`. Texts: {user}, {drink}, {drinks}; `lines` are said when one is ordered and the AI wrote none. */ suggest: { enabled: boolean; channelId: string; roleIds: string[]; card: string; yes: string; no: string; off: string; saidYes: string; saidNo: string; saidOff: string; notYours: string; done: string; onMenu: string; lines: string[] } };
   customerOfTheDay: { enabled: boolean; roleId: string; channelId: string; hour: number; activeDays: number; lines: string[] };
   /** Badges for voice and chat habits, announced when earned; /achievements lists them. */
   achievements: { enabled: boolean; channelId: string | null };
@@ -111,6 +111,7 @@ const DEFAULTS: BotConfig = {
       enabled: false, channelId: "", afterSeconds: 60, againHours: 3,
       lines: ["{user}, you're sitting in {room} without a drink. What will it be?"],
       happy: ["That's more like it, {user}. Stay as long as you like."],
+      usual: "",
       quiet: "🔕 Leave me alone", quietOn: "Fine. Press it again if you miss me.", quietOff: "I'm watching you again.",
     },
     suggest: {
@@ -208,6 +209,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!(n.afterSeconds >= 0 && n.afterSeconds <= 3600)) problems.push("order.nag.afterSeconds must be 0 to 3600");
     if (!(n.againHours > 0)) problems.push("order.nag.againHours must be more than 0");
     for (const key of ["lines", "happy"] as const) if (!Array.isArray(n[key]) || (key === "lines" && n[key].length === 0) || n[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`order.nag.${key} must be a list of lines`);
+    if (typeof n.usual !== "string" || (n.usual && !n.usual.includes("{drink}"))) problems.push("order.nag.usual must be empty or a text with {drink}");
     for (const key of ["quiet", "quietOn", "quietOff"] as const) if (typeof n[key] !== "string" || !n[key].trim()) problems.push(`order.nag.${key} must be a text`);
   }
   if (!isPlain(c.order.suggest)) problems.push("order.suggest must be an object");

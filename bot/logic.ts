@@ -91,6 +91,21 @@ export function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (all, key: string) => values[key] ?? all);
 }
 
+/**
+ * Someone's usual: the drink they ordered most for themselves, at least `least` times and still on the
+ * menu; the one ordered last wins a tie. Null when they have none.
+ */
+export function usualOf(orders: { at: number; by: string; for: string; drink: string }[], userId: string, menu: string[], least = 3): string | null {
+  const per = new Map<string, { n: number; last: number }>();
+  for (const o of orders) {
+    if (o.for !== userId || o.by !== userId || !menu.includes(o.drink)) continue;
+    const d = per.get(o.drink) ?? { n: 0, last: 0 };
+    per.set(o.drink, { n: d.n + 1, last: Math.max(d.last, o.at) });
+  }
+  const [top] = [...per].filter(([, d]) => d.n >= least).sort(([, a], [, b]) => b.n - a.n || b.last - a.last);
+  return top?.[0] ?? null;
+}
+
 export function pick<T>(items: T[], random: () => number = Math.random): T | undefined {
   return items.length ? items[Math.floor(random() * items.length)] : undefined;
 }
