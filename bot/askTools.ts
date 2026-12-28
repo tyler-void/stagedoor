@@ -187,7 +187,7 @@ export function runAskTool(ctx: Ctx, refs: Refs, visible: Set<string>, profile: 
     case "search_messages": {
       const query = searchQuery(String(a.keywords ?? ""));
       if (!query) throw new Error("No searchable words in the keywords");
-      const found = refs.others(ctx.store.findMessages({ within: visible, query, authorId, channelIds, afterMs: dayMs(a.after, "after"), beforeMs: dayMs(a.before, "before"), limit: clamp(a.limit, 25) }));
+      const found = refs.others(ctx.store.findMessages({ within: visible, query, authorId, channelIds, afterMs: dayMs(a.after, "after"), beforeMs: dayMs(a.before, "before"), limit: clamp(a.limit, 25) + 1 })).slice(0, clamp(a.limit, 25));
       if (found.length === 0) {
         const total = authorId || channelIds ? ctx.store.countMessages({ within: visible, authorId, channelIds }) : 0;
         return `No message matches.${total ? ` (${total} messages match the author/channel filters without the keywords: read_messages shows them.)` : ""}`;
@@ -195,7 +195,7 @@ export function runAskTool(ctx: Ctx, refs: Refs, visible: Set<string>, profile: 
       return found.map((e) => line(ctx, refs, e, visible)).join("\n");
     }
     case "read_messages": {
-      const found = refs.others(ctx.store.findMessages({ within: visible, authorId, channelIds, afterMs: dayMs(a.after, "after"), beforeMs: dayMs(a.before, "before"), order: a.order === "oldest" ? "oldest" : "newest", limit: clamp(a.limit, 40) }));
+      const found = refs.others(ctx.store.findMessages({ within: visible, authorId, channelIds, afterMs: dayMs(a.after, "after"), beforeMs: dayMs(a.before, "before"), order: a.order === "oldest" ? "oldest" : "newest", limit: clamp(a.limit, 40) + 1 })).slice(0, clamp(a.limit, 40));
       const total = ctx.store.countMessages({ within: visible, authorId, channelIds });
       return found.length ? `${found.length} shown, ${total} in all for this author/channel:\n${found.map((e) => line(ctx, refs, e, visible)).join("\n")}` : "No messages.";
     }

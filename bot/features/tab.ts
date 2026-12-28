@@ -7,7 +7,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { fill, pick } from "../logic.ts";
-import { roomsFrom } from "../visibility.ts";
+import { loadMembers, roomsFrom } from "../visibility.ts";
 
 const HOUR = 3_600_000;
 const QUIET = "tab.quiet";
@@ -47,7 +47,8 @@ export async function haveAWord(ctx: Ctx, userId: string): Promise<void> {
   const now = ctx.now().getTime();
   const since = now - c.nag.againHours * HOUR;
   if ((told.get(userId) ?? 0) > since || ctx.store.orderedSince(userId, since) || quiet(ctx).has(userId)) return;
-  if (!roomsFrom(guild, c.nag.channelId).some((r) => r.id === seat.channelId)) return;
+  if (!(await loadMembers(ctx)) || !roomsFrom(guild, c.nag.channelId).some((r) => r.id === seat.channelId)) return;
+  if ((told.get(userId) ?? 0) > since) return; // they came in twice, and the other one got here first
   const channel = guild.channels.cache.get(c.nag.channelId);
   if (!channel?.isTextBased()) return ctx.log(`tab: channel ${c.nag.channelId} not found`);
   told.set(userId, now);

@@ -391,3 +391,48 @@ test("drinks: who ordered what reaches an answer only from channels its readers 
   expect(message).toContain('Last 24 hours: 1 drinks.\n- <@ben> "ben": 1 (Tea (paid by <@ann> "ann"))\nLast 7 days: 2 drinks.\n- <@ben> "ben": 2');
   expect(message).not.toContain("Whisky");
 });
+
+test("when the member list won't load, no room is named at all, and nobody is moved", async () => {
+  const s = server({ rooms: true, cached: ["ann"], memberCount: 3, fetchMembers: async () => { throw new Error("timed out"); } });
+  s.guild.members.cache.get("ann").permissions = { has: () => true };
+  let said = "";
+  s.guild.voiceStates.cache.set("ann", { id: "ann", channelId: "10", setChannel: async () => {}, member: s.guild.members.cache.get("ann") });
+  call = async (run) => (said = await run("move_people", { who: ["ann"], room: "Balcony" }));
+  await chat(s, `<@${BOT}> who is here`, { channelId: "6", author: "ann" });
+  expect(message).toContain("(you can't see any rooms from here right now)");
+  expect(message).not.toMatch(/Secret|Balcony|locked table/);
+  expect(said).toBe("No such room in the list.");
+});
+
+test("excluded rooms stay out of the list; how long someone sits is counted from when they came", async () => {
+  const s = server({ rooms: true });
+  let now = Date.UTC(2026, 11, 28);
+  s.ctx.now = () => new Date(now);
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, ai: { ...c.ai, index: { ...c.ai.index, excludeChannels: ["7"] } } });
+  const sit = (id: string, channelId: string) => s.guild.voiceStates.cache.set(id, { id, channelId, member: { user: { bot: false, username: id } } });
+  sit("ann", "7");
+  sit("ben", "9");
+  const heard: ((before: any, now: any) => void)[] = [];
+  s.ctx.client = { user: { id: BOT }, on: (e: string, f: any) => void (e === "voiceStateUpdate" && heard.push(f)) };
+  barista.attach!(s.ctx);
+  const go = (id: string, from: string | null, to: string | null, guild = c.guildId) => heard[0]!({ channelId: from }, { id, channelId: to, guild: { id: guild } });
+  go("ben", null, "9");
+  now += 600_000;
+  go("ben", "9", "9"); // muted, not moved
+  go("ben", null, "9", "another server");
+  await chat(s, `<@${BOT}> who is here`);
+  expect(message).toContain('<@ben> "ben" (for 10m)');
+  expect(message).not.toContain("locked table");
+  go("ben", "9", null);
+  await chat(s, `<@${BOT}> who is here`);
+  expect(message).toContain('<@ben> "ben"\n');
+});
+
+test("asked for one message, the question itself doesn't take its place", async () => {
+  const s = server();
+  say(s.store, "old", "1", "bicycle stolen", "ben");
+  s.store.indexMessage({ messageId: `m${next}`, channelId: "1", authorId: "ben", author: "ben", at: 2000, content: "my last bicycle message?" });
+  call = async (run) => run("read_messages", { author: "ben", channel: null, after: null, before: null, order: "newest", limit: 1 });
+  expect((await chat(s, `<@${BOT}> my last bicycle message?`)).all).toContain("bicycle stolen");
+});

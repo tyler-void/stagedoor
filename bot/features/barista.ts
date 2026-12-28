@@ -274,6 +274,7 @@ function roomsNow(ctx: Ctx, hereId: string): string {
   const guild = ctx.guild();
   const people = guild.voiceStates.cache.filter((v) => v.channelId && v.member && !v.member.user.bot);
   const rooms = roomsFrom(guild, hereId).filter((c) => channelAllowed(ctx, c)).sort((a, b) => a.rawPosition - b.rawPosition);
+  if (rooms.length === 0) return "(you can't see any rooms from here right now)";
   const taken: string[] = [];
   const empty: string[] = [];
   for (const room of rooms) {
@@ -289,7 +290,7 @@ function roomsNow(ctx: Ctx, hereId: string): string {
     });
     taken.push(`- <#${room.id}> "${room.name}"${room.id === guild.afkChannelId ? " (the AFK room)" : ""}: ${who.join(", ")}`);
   }
-  return `${taken.join("\n") || "(nobody is in a room you can speak of)"}${empty.length ? `\nEmpty: ${empty.slice(0, 40).join(", ")}` : ""}`;
+  return `${taken.join("\n") || "(nobody is in the rooms you can see)"}${empty.length ? `\nEmpty: ${empty.slice(0, 40).join(", ")}` : ""}`;
 }
 
 /** Only an administrator may have people moved: they could do it by hand. */
@@ -374,7 +375,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
 
   // A head start: a first keyword search, and the channel's latest messages.
   const query = searchQuery(plainQuestion);
-  const first = query ? refs.others(ctx.store.findMessages({ within: visible, query, limit: 10 })).map((e) => line(ctx, refs, e, visible)) : [];
+  const first = query ? refs.others(ctx.store.findMessages({ within: visible, query, limit: 11 })).slice(0, 10).map((e) => line(ctx, refs, e, visible)) : [];
   const live = here && q.channel && "messages" in q.channel ? await (q.channel as HasMessages).messages.fetch({ limit: 15 }).catch(() => null) : null;
   const recent = live
     ? [...live.values()]
