@@ -5,7 +5,7 @@
 import { EmbedBuilder, Events, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
-import { checkinBeans, countedVoice, dayKey, daysBefore, duration, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
+import { checkinBeans, countedVoice, dayKey, daysBefore, duration, fill, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
 import { checkAchievements } from "./achievements.ts";
 import { ladderLine } from "./nicknames.ts";
 
@@ -43,6 +43,44 @@ export async function updateRanks(ctx: Ctx, userIds: Iterable<string>) {
       ctx.log(`rank: couldn't update ${member.user.username}: ${(err as Error).message}`);
     }
   }
+}
+
+/**
+ * Clocks someone in for today, by /checkin, a greeting to the bot or a drink they order: once a day,
+ * whichever comes first. The words for it, or null when beans are off or they already are.
+ */
+export function clockIn(ctx: Ctx, userId: string): string | null {
+  const c = ctx.config();
+  if (!c.beans.enabled) return null;
+  const today = dayKey(ctx.now(), c.timeZone);
+  const before = ctx.store.checkin(userId);
+  const streak = nextStreak(before.lastDay, before.streak, today);
+  if (streak === null) return null;
+  const earned = checkinBeans(streak, c.beans.checkinBase, c.beans.checkinStreakBonus);
+  ctx.store.setCheckin(userId, today, streak);
+  ctx.store.add(userId, today, { beans: earned }, ctx.guild().members.cache.get(userId)?.user.username);
+  // The rank and badges follow; nobody has to wait for them.
+  void updateRanks(ctx, [userId])
+    .then(() => checkAchievements(ctx, [userId]))
+    .catch((err) => ctx.log(`check-in: ${(err as Error).message}`));
+  const say = c.beans.checkinTexts;
+  return [say.done, streak > 1 && streak % 7 === 0 ? say.week : ""].filter(Boolean).map((l) => fill(l, { user: `<@${userId}>`, beans: String(earned), streak: String(streak) })).join(" ");
+}
+
+/**
+ * Someone coming in and saying so: "con vô nha chú", "chào chú", "điểm danh". Read with its accents, since
+ * "tối qua" (last night) isn't "tôi qua". A false hit only clocks in a person who's here anyway.
+ */
+export function greets(text: string): boolean {
+  const said = text.normalize("NFC").toLowerCase();
+  const has = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, "u").test(said);
+  const come = "vô|vo|vào|vao|dô|dzô|dzo|zô|zo|tới|toi|đến|den|ghé|ghe";
+  return (
+    has("hi+|hello+|helo+|hey+|alo+|a lô|hế lô|chào|chao|good morning|morning|good evening|gm|điểm danh|diem danh|check ?-?in|có mặt|co mat") ||
+    has(`(?:con|em|cháu|chau|tao|tôi|toi|mình|minh|tui|t|anh|chị|chi) (?:mới |moi |vừa |vua |lại |lai |đã |da )?(?:${come})`) ||
+    /^(con|em|cháu|tao|tui|t) (đây|nè|day|ne)(?!\p{L})/u.test(said) ||
+    new RegExp(`^(?:${come}) (?:nha|nhe|nhé|rồi|roi|nè|ne|đây|day)(?!\\p{L})`, "u").test(said)
+  );
 }
 
 export const beans: Feature = {
@@ -103,20 +141,9 @@ export const beans: Feature = {
     },
 
     async checkin(ctx, i) {
-      const c = ctx.config();
-      const today = dayKey(ctx.now(), c.timeZone);
-      const before = ctx.store.checkin(i.user.id);
-      const streak = nextStreak(before.lastDay, before.streak, today);
-      if (streak === null) {
-        await i.reply({ content: `You already clocked in today ☕ (streak: 🔥 ${before.streak}). Come back tomorrow!`, flags: MessageFlags.Ephemeral });
-        return;
-      }
-      const earned = checkinBeans(streak, c.beans.checkinBase, c.beans.checkinStreakBonus);
-      ctx.store.setCheckin(i.user.id, today, streak);
-      ctx.store.add(i.user.id, today, { beans: earned }, i.user.username);
-      await i.reply(`☕ ${i.user} clocked in! +${earned} beans · streak 🔥 ${streak}${streak > 1 && streak % 7 === 0 ? " · a whole week, the next coffee's on the house!" : ""}`);
-      await updateRanks(ctx, [i.user.id]);
-      await checkAchievements(ctx, [i.user.id]);
+      const done = clockIn(ctx, i.user.id);
+      const already = fill(ctx.config().beans.checkinTexts.already, { user: `${i.user}`, streak: String(ctx.store.checkin(i.user.id).streak) });
+      await i.reply(done ? { content: done, allowedMentions: { parse: [] } } : { content: already, flags: MessageFlags.Ephemeral });
     },
   },
 

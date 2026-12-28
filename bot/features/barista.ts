@@ -13,6 +13,7 @@ import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
+import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
 import { ladderTop } from "./nicknames.ts";
 import { tabFor } from "./tab.ts";
@@ -251,7 +252,7 @@ export function selfKnowledge(ctx: Ctx): string {
     c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to such an answer of yours in the chat" : ""}: talk to you. You can look up ${c.ai.index.enabled ? "old messages in open channels, " : ""}who sits in which voice room${c.order.enabled ? ", who ordered what" : ""}${c.beans.enabled ? ", the leaderboards" : ""}${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
     c.order.enabled && "/order: a drink from the menu, for oneself or someone else. You keep the tab",
     c.order.enabled && c.order.suggest.enabled && c.ai.ask.enabled && `asking you to add a new drink: you put it up in <#${c.order.suggest.channelId}>, and if it's approved it's on the menu the next day; one waiting idea each`,
-    c.beans.enabled && "/checkin: beans once a day, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
+    c.beans.enabled && "/checkin, or greeting you in the chat, or ordering a drink: clocks one in for the day, once, for beans, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
     c.achievements.enabled && "/achievements: badges like Night Owl and Ride or Die",
     c.table.enabled && c.voice.enabled && "/table: the week in voice as drink rings on one table",
     c.scarf.enabled && c.voice.enabled && "/scarf: the week in voice as a knitted scarf",
@@ -371,12 +372,12 @@ function seatedNow(ctx: Ctx, hereId: string): { rooms: VoiceBasedChannel[]; seat
 
 /** The parts of an order. The verb keeps its accents, since "đợi Zit qua Bar" only waits for Zit; the rest is folded. */
 const ORDER = {
-  before: new Set("chu oi e nay bao ve giup gium lam on please pls hey".split(" ")),
+  before: new Set("chú chu ơi oi ê này giúp giup giùm gium please pls hey".split(" ")),
   verbs: new Set("kéo keo dời chuyển đưa lôi lùa move drag bring put pull send".split(" ")),
   kinds: new Set("thang con dua em ban anh chi ong ba".split(" ")),
   and: new Set("va voi cung and".split(" ")),
   everyone: ["ca dam", "ca bon", "ca lu", "tat ca", "moi nguoi", "everyone", "everybody"],
-  to: new Set("qua sang xuong len vo vao toi ve den to into over in".split(" ")),
+  to: new Set("qua sang xuống xuong lên len vô vo vào vao tới toi về ve đến den to into over in".split(" ")),
   after: new Set("di gium giup dum nha nhe chu oi voi lien ngay please pls now".split(" ")),
 };
 
@@ -388,10 +389,17 @@ const ORDER = {
  * never end. What this misses only costs a press on a button.
  */
 export function ordersMove(message: string, people: { id: string; names: string[] }[], room: { id: string; name: string }): boolean {
-  if (/[?"“”>]/.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
+  if (/[?？"“”'‘’«»`~>❌🚫⛔]/u.test(message.replace(/<[@#]!?\w+>/g, ""))) return false; // a question, or somebody's words
   const words = message.normalize("NFC").toLowerCase().replace(/<@!?(\w+)>/g, " user$1 ").replace(/<#(\w+)>/g, " room$1 ").split(/\s+/).filter(Boolean);
-  while (words.length && ORDER.before.has(foldName(words[0]!))) words.shift();
-  if (!ORDER.verbs.has((words.shift() ?? "").replace(/[^\p{L}]/gu, ""))) return false;
+  const bare = (w: string | undefined) => (w ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  for (;;) {
+    if (/^(bảo vệ|bao ve|làm ơn|lam on)$/.test(`${bare(words[0])} ${bare(words[1])}`)) words.splice(0, 2);
+    else if (words.length && ORDER.before.has(bare(words[0]))) words.shift();
+    else break;
+  }
+  if (!ORDER.verbs.has(bare(words.shift()))) return false;
+  // "tối" and "sáng" would fold to directions: a time of day, not a way.
+  if (words.some((w) => !ORDER.to.has(bare(w)) && ORDER.to.has(foldName(w)))) return false;
   let rest = foldName(words.join(" "));
   /** Takes `part` off the front of the rest, as whole words. */
   const take = (part: string) => {
@@ -550,7 +558,11 @@ function standings(ctx: Ctx): string {
 }
 
 /** Whether this message may go to the model: not from someone who asked to be forgotten, nor the bot's own copy of anyone's words on the best-brews board, which doesn't say whose they are. */
-const mayQuote = (ctx: Ctx, m: Message) => !ctx.store.isOptedOut(m.author.id) && !(m.author.id === ctx.client.user?.id && m.channelId === ctx.config().bestBrews.channelId);
+const mayQuote = (ctx: Ctx, m: Message) => {
+  if (m.author.id !== ctx.client.user?.id) return !ctx.store.isOptedOut(m.author.id);
+  // Nor its answers from before someone was forgotten: they may quote them.
+  return m.channelId !== ctx.config().bestBrews.channelId && m.createdTimestamp >= Number(ctx.store.get(FORGOTTEN) ?? 0);
+};
 
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
@@ -563,7 +575,7 @@ interface Question {
   channel: object | null;
   question: string;
   /** Called by name in the chat rather than with /ask: the message itself, and the one it replies to. */
-  chat?: { messageId: string; about: { author: string; text: string } | null };
+  chat?: { messageId: string; /** They greeted the bot, and that just clocked them in. */ clockedIn: boolean; about: { author: string; text: string } | null };
 }
 type HasMessages = { messages: { fetch(options: { limit: number }): Promise<ReadonlyMap<string, Message>> } };
 
@@ -623,7 +635,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     ].join("\n"),
     turns,
     [
-      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
       ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),
@@ -668,8 +680,12 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
   const replyTo = m.reference?.type === MessageReferenceType.Default && m.reference.channelId === m.channelId ? (m.reference.messageId ?? null) : null;
   const question = calledWith(m.content, role ? [me, role] : [me], replyTo !== null && said.has(replyTo));
   if (question === null) return;
+  // Saying hello to the guard is clocking in, whether or not he feels like answering.
+  const clocked = greets(question) ? clockIn(ctx, m.author.id) : null;
   // Out of money or patience: a sleepy face, not a message, so nobody can make it fill the chat.
-  if (!aiReady(ctx) || !underLimit(ctx, m.author.id)) return void (await m.react("😴").catch(() => {}));
+  const note = clocked ? `\n-# ${clocked}` : "";
+  const asleep = () => (clocked ? m.reply({ content: `😴${note}`, allowedMentions: { parse: [] } }) : m.react("😴")).catch(() => {});
+  if (!aiReady(ctx) || !underLimit(ctx, m.author.id)) return void (await asleep());
   const typing = () => ("sendTyping" in m.channel ? m.channel.sendTyping().catch(() => {}) : undefined);
   void typing();
   const still = setInterval(typing, 8000);
@@ -678,14 +694,14 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
     const { answer, sources } = await answerFor(ctx, {
       userId: m.author.id, username: m.author.username, channelId: m.channelId, channel: m.channel, question,
       // Nor is someone quoted who asked to be forgotten.
-      chat: { messageId: m.id, about: about && mayQuote(ctx, about) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
+      chat: { messageId: m.id, clockedIn: clocked !== null, about: about && mayQuote(ctx, about) ? { author: about.member?.displayName ?? about.author.username, text: textOf(about) } : null },
     });
-    const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
+    const reply = await m.reply({ content: `${uncited(answer).slice(0, 1500)}${sources.length ? `\n-# ${sources.slice(0, 3).join(" · ")}` : ""}${note}`, allowedMentions: { parse: [], repliedUser: true }, flags: MessageFlags.SuppressEmbeds });
     said.add(reply.id);
     if (said.size > 500) said.delete(said.values().next().value as string);
   } catch (err) {
     ctx.log(`mention: ${(err as Error).message}`);
-    await m.react("😴").catch(() => {});
+    await asleep();
   } finally {
     clearInterval(still);
   }

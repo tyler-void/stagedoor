@@ -15,6 +15,11 @@
     "messageCooldownSeconds": 60,
     "perVoiceMinute": 1,
     "checkinBase": 10,
+    "checkinTexts": {
+      "done": "☕ {user} điểm danh! +{beans} beans · chuỗi 🔥 {streak} ngày",
+      "week": "· tròn tuần, chú nể.",
+      "already": "Hôm nay mày điểm danh rồi ☕ (chuỗi 🔥 {streak} ngày). Mai quay lại."
+    },
     "checkinStreakBonus": 2,
     "windowDays": 30,
     "demote": true,
