@@ -44,15 +44,26 @@ Rules that don't need Discord go in `bot/logic.ts`, with tests in `test/bot.test
 calling a change done: `bun run typecheck` and `bun test`, then try it with a local run
 (`DISCORD_TOKEN=… DATA_DIR=<scratch> bun bot/main.ts`) before deploying.
 
-Deploy (until the server deploys `main` by itself):
+Changes reach `main` through a pull request: CI (typecheck and tests) must pass and the owner
+approves; the owner's admin role may bypass the approval.
+
+Deploy a commit that is on `main` (until the server deploys `main` by itself). Ship it from git,
+not from the working tree: a Windows checkout has CRLF line endings, and `core.autocrlf=false`
+makes `git archive` give the LF files the repo holds. Each step runs only if the one before
+worked, and `.deployed-sha` is written only once the bot logged that it runs, so a failed copy
+can't look like a deploy:
 
 ```sh
-tar -cf - bot package.json bun.lock Dockerfile .dockerignore compose.yaml | ssh msi-server 'tar -xf - -C ~/mini-monster'
-ssh msi-server 'cd ~/mini-monster && docker compose build -q && docker compose up -d && sleep 20 && docker logs --tail 5 mini-monster'
+git fetch origin && sha=$(git rev-parse --short origin/main) &&
+git -c core.autocrlf=false archive "$sha" bot package.json bun.lock Dockerfile .dockerignore compose.yaml \
+  | ssh msi-server 'set -e; tar -xf - -C ~/mini-monster' &&
+ssh msi-server 'set -e; cd ~/mini-monster && docker compose build -q && docker compose up -d && sleep 30 && docker logs --tail 5 mini-monster' &&
+ssh msi-server "docker logs --since 2m mini-monster 2>&1 | grep -q 'running; press' && echo $sha > ~/mini-monster/.deployed-sha && echo deployed $sha"
 ```
 
-A good start logs `running; press Ctrl+C to stop`. The token is only in `~/mini-monster/.env`
-(mode 600): never print it.
+A good start logs `running; press Ctrl+C to stop`. `~/mini-monster/.deployed-sha` says which commit
+runs. The server's own files (`.env`, `config/`, `feeds/`) aren't in git, and a deploy never
+touches them. The token is only in `~/mini-monster/.env` (mode 600): never print it.
 
 ## Project knowledge (enouement)
 
