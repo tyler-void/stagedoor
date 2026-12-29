@@ -382,3 +382,18 @@ export function untag(text: string, names: { user(id: string): string; role(id: 
     .replace(/<@&(\d+)>/g, (_, id: string) => `@${names.role(id)}`)
     .replace(/<#(\d+)>/g, (tag, id: string) => (names.channel ? `#${names.channel(id)}` : tag)); // without `channel`, the tag stays
 }
+
+/**
+ * Who earlier turns talked about, the most recent first: in each turn (newest first) the people named
+ * in the question come before those tagged in the answer. `exclude` (the asker, the bot) never counts.
+ * The first one is who "nó", "ổng", "thằng đó" or "him" means when no name is given.
+ */
+export function talkedAbout(turns: { question: string; answer: string }[], people: { id: string; names: (string | null | undefined)[] }[], exclude: string[]): string[] {
+  const out: string[] = [];
+  for (const t of [...turns].reverse()) {
+    for (const id of [...peopleIn(t.question, people, 10), ...[...t.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)]) {
+      if (!exclude.includes(id) && !out.includes(id)) out.push(id);
+    }
+  }
+  return out;
+}

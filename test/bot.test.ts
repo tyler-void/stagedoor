@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { inScope, parseConfig, scopeToChannels } from "../bot/config.ts";
-import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, climb, hourIn, isLadderNick, isNight, ladder, ladderNick, looksLikeLadder, occasionOn, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, untag } from "../bot/logic.ts";
+import { ACHIEVEMENTS, type AchievementStats, checkinBeans, countedVoice, dayKey, daysBefore, daysBetween, duration, fill, foldName, climb, hourIn, isLadderNick, isNight, ladder, ladderNick, looksLikeLadder, occasionOn, matchSentence, nextRank, nextStreak, parseMatchLine, peopleIn, type Rank, rankChanges, rankFor, searchQuery, talkedAbout, untag } from "../bot/logic.ts";
 import { lunarDate } from "../bot/lunar.ts";
 import { assignMotifs, drawScarf, knit, MOTIFS, type Row, SLOT_MS } from "../bot/scarf.ts";
 import { Store } from "../bot/store.ts";
@@ -449,4 +449,22 @@ test("the example settings show every field there is", () => {
   const known = paths(parseConfig({ guildId: "100000000000000000" }));
   const shown = new Set(paths(example));
   expect(known.filter((p) => !shown.has(p))).toEqual([]);
+});
+
+test("who 'nó' means: the last person talked about, in questions or answers, newest first, never the asker", () => {
+  const people = [
+    { id: "101", names: ["đẹp trai 1"] },
+    { id: "109", names: ["đẹp trai 9"] },
+    { id: "100", names: ["WHITE MONSTER"] },
+  ];
+  // The conversation from the screenshot: a move involving đẹp trai 1, then a question about đẹp trai 9, then a roast of the asker.
+  const turns = [
+    { question: "kéo nó xuống toilet nam", answer: "Rồi, tao kéo <@101> xuống Toilet nam." },
+    { question: "thằng đẹp trai 9, tiền sử trong quán ra sao chú", answer: "Thằng <@109> ở quán từ 2024-08-17..." },
+    { question: "chú chửi nó đi", answer: "Tao không chửi người thật. Thằng <@100> muốn tao chửi ai thì nói rõ tên." },
+  ];
+  expect(talkedAbout(turns, people, ["100"])).toEqual(["109", "101"]);
+  // named only in the question (the answer tags nobody) still counts
+  expect(talkedAbout([{ question: "đẹp trai 1 đâu rồi", answer: "Không thấy ổng." }], people, ["100"])).toEqual(["101"]);
+  expect(talkedAbout([], people, ["100"])).toEqual([]);
 });

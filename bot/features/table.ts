@@ -1,6 +1,7 @@
 // /table: the week in voice as coffee rings on the café's one table (what each mark means and how
 // it's drawn: ../table.ts). Café Wrapped carries the finished table; the next week starts clean.
 
+import { fileURLToPath } from "node:url";
 import { AttachmentBuilder, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, daysBefore, duration, fill } from "../logic.ts";
@@ -74,7 +75,8 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
 }
 
 async function draw(job: Job): Promise<Uint8Array> {
-  const child = Bun.spawn([process.execPath, new URL("../drawTable.ts", import.meta.url).pathname], {
+  // fileURLToPath, not .pathname: on Windows .pathname is "/C:/...", which isn't a path.
+  const child = Bun.spawn([process.execPath, fileURLToPath(new URL("../drawTable.ts", import.meta.url))], {
     stdin: new Blob([JSON.stringify(job)]),
     stdout: "pipe",
     stderr: "pipe",

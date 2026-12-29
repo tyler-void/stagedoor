@@ -11,7 +11,7 @@ import { ASK_TOOLS, DRINK_TOOL, line, MOVE_TOOL, namesOf, Refs, runAskTool } fro
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
-import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, untag } from "../logic.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
 import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
@@ -607,8 +607,11 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
 
   // Who it's about: people in the question, then people in the last answers ("and him?").
   const people = guild.members.cache.filter((m) => !m.user.bot).map((m) => ({ id: m.id, names: [m.displayName, m.user.globalName, m.user.username, m.nickname] }));
-  const fromTurns = [...new Set(earlier.flatMap((a) => [...a.answer.matchAll(/<@!?(\d+)>/g)].map((m) => m[1] as string)))].reverse();
-  const subjects = [...new Set([...peopleIn(q.question, people), ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
+  // Newest first, from the questions as well as the answers: "nó" is the last person talked about, not the first.
+  const named = peopleIn(q.question, people);
+  const fromTurns = talkedAbout(earlier, people, [q.userId, ctx.client.user.id]).filter((id) => guild.members.cache.has(id));
+  const subjects = [...new Set([...named, ...fromTurns])].filter((id) => guild.members.cache.has(id)).slice(0, 3);
+  const lastAbout = named.length === 0 ? fromTurns[0] : undefined;
   const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map(profile);
 
   // A head start: a first keyword search, and the channel's latest messages.
@@ -636,7 +639,7 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
     ].join("\n"),
     turns,
     [
-      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${lastAbout ? `\n(The last person talked about before this was <@${lastAbout}> "${names.user(lastAbout)}". If they say nó, ổng, bả, thằng đó, con đó, him, her or the like without a name, that's who they mean.)` : ""}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
       ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),
