@@ -636,22 +636,30 @@ test("saying hello to the bot clocks in once, and says so even when it's asleep"
 test("an answer doesn't start or end with the tag of whoever asked; others' tags stay", () => {
   expect(untagged("<@1>, đi đâu đó", "1")).toBe("đi đâu đó");
   expect(untagged("Ờ, tao nghe, <@1>.", "1")).toBe("Ờ, tao nghe.");
-  expect(untagged("<@2> với <@1> đang ngồi", "1")).toBe("<@2> với <@1> đang ngồi");
+  for (const kept of ["<@2> với <@1> đang ngồi", "Ngồi lâu nhất tuần này là <@1>.", "<@1> là người ngồi lâu nhất", "<@1> với <@2> đang ngồi ở Bar", "Ly đó <@2> mua cho <@1>", "<@1>!"]) expect(untagged(kept, "1")).toBe(kept);
 });
 
 test("he's told the day, and what the person asked about wrote and was told, but nothing of someone who asked to be forgotten", async () => {
   const s = server();
-  s.ctx.now = () => new Date("2026-12-30T08:00:00Z");
+  s.ctx.now = () => new Date("2026-12-30T20:30:00Z"); // past midnight in Vietnam
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, timeZone: "Asia/Ho_Chi_Minh", nicknames: { ...c.nicknames, format: "đẹp trai {n}" } });
+  Object.assign(s.guild.members.cache.get("ann").user, { globalName: "Đạt Vũ" });
+  s.guild.members.cache.get("ann").nickname = "đẹp trai 9"; // somebody else's name tomorrow
   const say = (messageId: string, authorId: string, content: string, channelId = "1") => s.store.indexMessage({ messageId, channelId, authorId, author: authorId, at: 1000 + Number(messageId), content });
   say("11", "ann", "tao hứa cuối năm leo Immortal");
   say("12", "ann", "ok");
-  say("13", "bot", "<@ann> nợ quán hai ly cà phê");
+  say("13", "bot", "@Đạt Vũ nợ quán hai ly cà phê"); // as the index keeps a tag
+  say("15", "bot", "Đạt Vũ bị trừ lương", "3");
+  say("16", "bot", "đẹp trai 9 hồi đó là đứa khác");
   say("14", "ann", "bí mật trong phòng nhân viên", "3");
   const all = (await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all;
-  expect(all).toMatch(/Wednesday,? 30 December 2026/);
+  expect(all).toMatch(/Thursday,? 31 December 2026(,| at) 03:30/);
   const about = all.slice(all.indexOf("Written by <@ann>"));
   expect(about).toContain("leo Immortal");
-  expect(about.slice(0, about.indexOf("Latest messages"))).not.toMatch(/: ok\n|bí mật/);
+  const part = about.slice(0, about.indexOf("Latest messages"));
+  expect(part).toContain("nợ quán hai ly");
+  expect(part).not.toMatch(/: ok\n|bí mật|trừ lương|đứa khác/);
   s.store.setOptOut("ann", true);
   expect((await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all).not.toContain("Written by");
   s.store.setOptOut("ann", false);

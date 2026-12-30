@@ -11,7 +11,7 @@ import { ASK_TOOLS, DRINK_TOOL, line, MOVE_TOOL, namesOf, Refs, runAskTool } fro
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
-import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, isLadderNick, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
 import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
@@ -567,8 +567,8 @@ const mayQuote = (ctx: Ctx, m: Message) => {
 
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
-/** Without the tag of whoever asked in front or at the end: the reply already points at them. */
-export const untagged = (answer: string, askerId: string) => answer.replace(new RegExp(`^<@!?${askerId}>[\\s,:]*`), "").replace(new RegExp(`,?\\s*<@!?${askerId}>\\s*([.!?]*)$`), "$1");
+/** Without the tag of whoever asked, called out in front or at the end ("<@1>, …", "…, <@1>."): the reply already points at them. One that belongs to the sentence stays. */
+export const untagged = (answer: string, askerId: string) => answer.replace(new RegExp(`^<@!?${askerId}>\\s*[,:]\\s*(?=\\S)`), "").replace(new RegExp(`(?<=\\S),\\s*<@!?${askerId}>\\s*([.!?]*)$`), "$1");
 
 interface Question {
   userId: string;
@@ -632,8 +632,11 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
   const words = subjects.filter((id) => id !== q.userId && !ctx.store.isOptedOut(id)).slice(0, 2).map((id) => {
     const telling = (list: IndexEntry[], n: number) => refs.others(list).filter((e) => untag(e.content, names).replace(/https?:\S+/g, "").trim().length >= 15).slice(0, n).map((e) => line(ctx, refs, e, visible));
     const own = telling(ctx.store.findMessages({ within: visible, authorId: id, limit: 50 }), 10);
-    const about = telling(ctx.store.findMessages({ within: visible, query: `"${id}"`, limit: 20 }).filter((e) => e.authorId !== id), 5);
-    return own.length + about.length ? `Written by <@${id}>, newest first:\n${own.join("\n") || "(nothing longer than a few words)"}${about.length ? `\nOthers tagging them:\n${about.join("\n")}` : ""}` : "";
+    // Tags are kept as the names they had then, so that's what to look for; not a ladder name, which is somebody else's tomorrow.
+    const called = people.find((p) => p.id === id)?.names.filter((n) => n && foldName(n).length >= 3 && !isLadderNick(c.nicknames.format, n)) ?? [];
+    const query = [...new Set(called.map((n) => `"${(n as string).normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}"`))].join(" OR ");
+    const about = query ? telling(ctx.store.findMessages({ within: visible, query, limit: 30 }).filter((e) => e.authorId !== id), 5) : [];
+    return own.length + about.length ? `Written by <@${id}>, newest first:\n${own.join("\n") || "(nothing longer than a few words)"}${about.length ? `\nOthers naming them:\n${about.join("\n")}` : ""}` : "";
   }).filter(Boolean);
 
   // A head start: a first keyword search, and the channel's latest messages.
@@ -672,7 +675,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
       `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
       `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
       // Last, where a small model minds it most.
-      ...(q.chat ? ["Now answer them: short, friendly, about what they said. If it's about a person, something they said or did, no counts or dates."] : []),
+      ...(q.chat ? ["Now answer them: short, friendly, about what they said. If it's about a person, something they said or did; counts and dates only if they ask for those."] : []),
     ].join("\n\n"),
     [...ASK_TOOLS, ...(c.order.enabled && c.order.suggest.enabled ? [DRINK_TOOL] : []), ...(mayMove(ctx, q.userId) ? [MOVE_TOOL] : [])],
     async (name, input) => name === DRINK_TOOL.name ? suggest(ctx, q.userId, input) : name === MOVE_TOOL.name ? movePeople(ctx, q, input) : runAskTool(ctx, refs, visible, profile, name, input),
