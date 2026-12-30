@@ -643,7 +643,7 @@ test("he's told the day, and what the person asked about wrote and was told, but
   const s = server();
   s.ctx.now = () => new Date("2026-12-30T20:30:00Z"); // past midnight in Vietnam
   const c = s.ctx.config();
-  s.ctx.config = () => ({ ...c, timeZone: "Asia/Ho_Chi_Minh", nicknames: { ...c.nicknames, format: "đẹp trai {n}" } });
+  s.ctx.config = () => ({ ...c, timeZone: "Asia/Ho_Chi_Minh", nicknames: { ...c.nicknames, format: "đẹp trai {n}" }, valorant: { ...c.valorant, enabled: true } });
   Object.assign(s.guild.members.cache.get("ann").user, { globalName: "Đạt Vũ" });
   s.guild.members.cache.get("ann").nickname = "đẹp trai 9"; // somebody else's name tomorrow
   const say = (messageId: string, authorId: string, content: string, channelId = "1") => s.store.indexMessage({ messageId, channelId, authorId, author: authorId, at: 1000 + Number(messageId), content });
@@ -651,6 +651,8 @@ test("he's told the day, and what the person asked about wrote and was told, but
   say("12", "ann", "ok");
   say("13", "bot", "@Đạt Vũ nợ quán hai ly cà phê"); // as the index keeps a tag
   say("15", "bot", "Đạt Vũ bị trừ lương", "3");
+  for (let n = 100; n < 160; n++) say(String(n), "bot", `@Đạt Vũ ơi ${n}`); // short calls don't crowd out the stories
+  for (let n = 200; n < 260; n++) say(String(n), "puuid", `Đạt Vũ#VN1 played Jett on Ascent, won 13-${n}`, "valorant");
   say("16", "bot", "đẹp trai 9 hồi đó là đứa khác");
   say("14", "ann", "bí mật trong phòng nhân viên", "3");
   const all = (await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all;
@@ -659,7 +661,7 @@ test("he's told the day, and what the person asked about wrote and was told, but
   expect(about).toContain("leo Immortal");
   const part = about.slice(0, about.indexOf("Latest messages"));
   expect(part).toContain("nợ quán hai ly");
-  expect(part).not.toMatch(/: ok\n|bí mật|trừ lương|đứa khác/);
+  expect(part).not.toMatch(/: ok\n|bí mật|trừ lương|đứa khác|ơi 1|Ascent/);
   s.store.setOptOut("ann", true);
   expect((await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all).not.toContain("Written by");
   s.store.setOptOut("ann", false);

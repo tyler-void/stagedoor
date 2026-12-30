@@ -631,11 +631,11 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
   // Whoever it's about, in their own words and others': without these he only reads out numbers.
   const words = subjects.filter((id) => id !== q.userId && !ctx.store.isOptedOut(id)).slice(0, 2).map((id) => {
     const telling = (list: IndexEntry[], n: number) => refs.others(list).filter((e) => untag(e.content, names).replace(/https?:\S+/g, "").trim().length >= 15).slice(0, n).map((e) => line(ctx, refs, e, visible));
-    const own = telling(ctx.store.findMessages({ within: visible, authorId: id, limit: 50 }), 10);
+    const own = telling(ctx.store.findMessages({ within: visible, authorId: id, minLength: 15, limit: 30 }), 10);
     // Tags are kept as the names they had then, so that's what to look for; not a ladder name, which is somebody else's tomorrow.
     const called = people.find((p) => p.id === id)?.names.filter((n) => n && foldName(n).length >= 3 && !isLadderNick(c.nicknames.format, n)) ?? [];
     const query = [...new Set(called.map((n) => `"${(n as string).normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}"`))].join(" OR ");
-    const about = query ? telling(ctx.store.findMessages({ within: visible, query, limit: 30 }).filter((e) => e.authorId !== id), 5) : [];
+    const about = query ? telling(ctx.store.findMessages({ within: [...visible].filter((v) => v !== "valorant"), query, order: "newest", minLength: 25, limit: 40 }).filter((e) => e.authorId !== id), 5) : [];
     return own.length + about.length ? `Written by <@${id}>, newest first:\n${own.join("\n") || "(nothing longer than a few words)"}${about.length ? `\nOthers naming them:\n${about.join("\n")}` : ""}` : "";
   }).filter(Boolean);
 
