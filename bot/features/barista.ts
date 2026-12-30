@@ -12,6 +12,7 @@ import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, isLadderNick, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
+import { t } from "../words.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
 import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
@@ -754,15 +755,15 @@ export const barista: Feature = {
       out.push(
         new SlashCommandBuilder()
           .setName("ask")
-          .setDescription("Ask the café's bot: answers from the server's chat history and Valorant matches")
-          .addStringOption((o) => o.setName("question").setDescription("What do you want to know?").setRequired(true).setMaxLength(300))
+          .setDescription(t(config, "Ask the café's bot: answers from the server's chat history and Valorant matches"))
+          .addStringOption((o) => o.setName("question").setDescription(t(config, "What do you want to know?")).setRequired(true).setMaxLength(300))
           .toJSON(),
       );
     }
     if (config.ai.index.enabled) {
       out.push(
-        new SlashCommandBuilder().setName("forget-me").setDescription("The bot forgets your messages and stops keeping new ones").toJSON(),
-        new SlashCommandBuilder().setName("remember-me").setDescription("Let the bot keep your messages again (for /ask)").toJSON(),
+        new SlashCommandBuilder().setName("forget-me").setDescription(t(config, "The bot forgets your messages and stops keeping new ones")).toJSON(),
+        new SlashCommandBuilder().setName("remember-me").setDescription(t(config, "Let the bot keep your messages again (for /ask)")).toJSON(),
       );
     }
     return out;
@@ -773,11 +774,11 @@ export const barista: Feature = {
       const c = ctx.config();
       const question = i.options.getString("question", true);
       if (!aiReady(ctx)) {
-        await i.reply({ content: "😴 The bot is on break (the AI is off or today's budget is spent). Try again tomorrow!", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(c, "😴 The bot is on break (the AI is off or today's budget is spent). Try again tomorrow!"), flags: MessageFlags.Ephemeral });
         return;
       }
       if (!underLimit(ctx, i.user.id)) {
-        await i.reply({ content: `☕ That's ${c.ai.ask.perUserPerHour} questions this hour. Give it a rest for a bit.`, flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(c, "☕ That's {n} questions this hour. Give it a rest for a bit.", { n: c.ai.ask.perUserPerHour }), flags: MessageFlags.Ephemeral });
         return;
       }
       await i.deferReply();
@@ -788,26 +789,26 @@ export const barista: Feature = {
             new EmbedBuilder()
               .setColor(0x8b5a2b)
               .setAuthor({ name: `☕ ${asked.slice(0, 200)}` })
-              .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# Sources: ${sources.join(" · ")}` : ""}`)
-              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${count} messages` }),
+              .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# ${t(c, "Sources:")} ${sources.join(" · ")}` : ""}`)
+              .setFooter({ text: `${c.ai.model} · ${calls ? `${t(c, "{n} searches", { n: calls })} · ` : ""}${t(c, "{n} messages", { n: count })}` }),
           ],
           allowedMentions: { parse: [] },
         });
       } catch (err) {
         ctx.log(`ask: ${(err as Error).message}`);
-        await i.editReply(err instanceof AiUnavailable ? `😴 No answer this time: ${err.message}.` : "☕ Something spilled behind the counter. Try again in a moment.");
+        await i.editReply(t(c, err instanceof AiUnavailable ? "😴 No answer this time. Try again later." : "☕ Something spilled behind the counter. Try again in a moment."));
       }
     },
 
     async "forget-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, true);
       ctx.store.set(FORGOTTEN, String(ctx.now().getTime()));
-      await i.reply({ content: "🧽 Done: the bot forgot your messages and won't keep new ones. /remember-me undoes this.", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: t(ctx.config(), "🧽 Done: the bot forgot your messages and won't keep new ones. /remember-me undoes this."), flags: MessageFlags.Ephemeral });
     },
 
     async "remember-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, false);
-      await i.reply({ content: "The bot will keep your new messages again, so /ask can find them.", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: t(ctx.config(), "The bot will keep your new messages again, so /ask can find them."), flags: MessageFlags.Ephemeral });
     },
   },
 

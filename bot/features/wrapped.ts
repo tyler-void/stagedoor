@@ -7,6 +7,8 @@ import { EmbedBuilder, SlashCommandBuilder } from "discord.js";
 import { aiReady, writeText } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, hourIn } from "../logic.ts";
+import { t } from "../words.ts";
+import type { BotConfig } from "../config.ts";
 import { scarfFile, weekScarf } from "./scarf.ts";
 import { tableFile, weekTable } from "./table.ts";
 
@@ -86,40 +88,40 @@ function weekOf(ctx: Ctx): Week {
   };
 }
 
-function embedOf(week: Week, comment: string | null, sneak: boolean): EmbedBuilder {
+function embedOf(c: BotConfig, week: Week, comment: string | null, sneak: boolean): EmbedBuilder {
   const u = (id: string) => `<@${id}>`;
   const medal = ["🥇", "🥈", "🥉"];
   const embed = new EmbedBuilder()
     .setColor(0xc27c4e)
-    .setTitle(sneak ? "☕ Café Wrapped: the week so far" : "☕ Café Wrapped: your week at the café")
+    .setTitle(t(c, sneak ? "☕ Café Wrapped: the week so far" : "☕ Café Wrapped: your week at the café"))
     .setDescription(
       [
         comment,
-        `**${week.members}** customers · 🎙️ **${duration(week.voiceSeconds)}** in voice · 💬 **${week.messages}** messages`,
+        t(c, "**{n}** customers · 🎙️ **{voice}** in voice · 💬 **{messages}** messages", { n: week.members, voice: duration(week.voiceSeconds), messages: week.messages }),
         `-# ${week.from} → ${week.to}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
     );
-  if (week.topVoice.length) embed.addFields({ name: "🎙️ Most time at the café", value: week.topVoice.map((t, n) => `${medal[n]} ${u(t.userId)} · ${duration(t.seconds)}`).join("\n") });
+  if (week.topVoice.length) embed.addFields({ name: t(c, "🎙️ Most time at the café"), value: week.topVoice.map((t, n) => `${medal[n]} ${u(t.userId)} · ${duration(t.seconds)}`).join("\n") });
   const awards = [
-    week.duo && `🤝 **Best duo:** ${u(week.duo.a)} & ${u(week.duo.b)} · ${duration(week.duo.seconds)} together`,
-    week.nightOwl && `🦉 **Night owl:** ${u(week.nightOwl.userId)} · ${duration(week.nightOwl.seconds)} after midnight`,
-    week.longest && `🏃 **Longest session:** ${u(week.longest.userId)} · ${duration(Math.round(week.longest.ms / 1000))} straight`,
-    week.chattiest && `💬 **Chattiest:** ${u(week.chattiest.userId)} · ${week.chattiest.messages} messages`,
-    week.streak && `🔥 **Longest streak:** ${u(week.streak.userId)} · ${week.streak.streak} days`,
+    week.duo && t(c, "🤝 **Best duo:** {a} & {b} · {time} together", { a: u(week.duo.a), b: u(week.duo.b), time: duration(week.duo.seconds) }),
+    week.nightOwl && t(c, "🦉 **Night owl:** {user} · {time} after midnight", { user: u(week.nightOwl.userId), time: duration(week.nightOwl.seconds) }),
+    week.longest && t(c, "🏃 **Longest session:** {user} · {time} straight", { user: u(week.longest.userId), time: duration(Math.round(week.longest.ms / 1000)) }),
+    week.chattiest && t(c, "💬 **Chattiest:** {user} · {n} messages", { user: u(week.chattiest.userId), n: week.chattiest.messages }),
+    week.streak && t(c, "🔥 **Longest streak:** {user} · {n} days", { user: u(week.streak.userId), n: week.streak.streak }),
   ].filter(Boolean);
-  if (awards.length) embed.addFields({ name: "🏆 This week's awards", value: awards.join("\n") });
+  if (awards.length) embed.addFields({ name: t(c, "🏆 This week's awards"), value: awards.join("\n") });
   if (week.valorant) {
     const v = week.valorant;
     const lines = [
-      `**${v.games}** games · ${v.wins}W ${v.losses}L${v.topAgent ? ` · most played: ${v.topAgent}` : ""}`,
-      v.bestGame && `⭐ Best game: **${v.bestGame.riotName ?? "?"}** on ${v.bestGame.agent}, ${v.bestGame.map} · ${v.bestGame.kda} · ACS ${v.bestGame.acs}`,
-      v.players.slice(0, 5).map((p) => `${p.riotName}: ${p.games} games, ${p.wins} wins`).join(" · "),
+      `${t(c, "**{n}** games · {w}W {l}L", { n: v.games, w: v.wins, l: v.losses })}${v.topAgent ? ` · ${t(c, "most played: {agent}", { agent: v.topAgent })}` : ""}`,
+      v.bestGame && t(c, "⭐ Best game: **{player}** on {agent}, {map} · {kda} · ACS {acs}", { player: v.bestGame.riotName ?? "?", agent: v.bestGame.agent, map: v.bestGame.map, kda: v.bestGame.kda, acs: v.bestGame.acs }),
+      v.players.slice(0, 5).map((p) => t(c, "{player}: {n} games, {w} wins", { player: p.riotName, n: p.games, w: p.wins })).join(" · "),
     ].filter(Boolean);
-    embed.addFields({ name: "🎯 The week in Valorant", value: lines.join("\n").slice(0, 1024) });
+    embed.addFields({ name: t(c, "🎯 The week in Valorant"), value: lines.join("\n").slice(0, 1024) });
   }
-  if (week.badges.length) embed.addFields({ name: "🏅 New badges", value: week.badges.slice(0, 15).map((b) => `${u(b.userId)} ${b.name}`).join("\n").slice(0, 1024) });
+  if (week.badges.length) embed.addFields({ name: t(c, "🏅 New badges"), value: week.badges.slice(0, 15).map((b) => `${u(b.userId)} ${b.name}`).join("\n").slice(0, 1024) });
   return embed;
 }
 
@@ -158,12 +160,12 @@ export const wrapped: Feature = {
 
   commands(config) {
     if (!config.wrapped.enabled) return [];
-    return [new SlashCommandBuilder().setName("wrapped").setDescription("Café Wrapped: the week so far").toJSON()];
+    return [new SlashCommandBuilder().setName("wrapped").setDescription(t(config, "Café Wrapped: the week so far")).toJSON()];
   },
 
   command: {
     async wrapped(ctx, i) {
-      await i.reply({ embeds: [embedOf(weekOf(ctx), null, true)], allowedMentions: { parse: [] } });
+      await i.reply({ embeds: [embedOf(ctx.config(), weekOf(ctx), null, true)], allowedMentions: { parse: [] } });
     },
   },
 
@@ -184,12 +186,12 @@ export const wrapped: Feature = {
     const week = weekOf(ctx);
     if (week.members === 0) return; // a silent week gets no recap
     const comment = await commentOn(ctx, week);
-    const embed = embedOf(week, comment, false);
+    const embed = embedOf(c, week, comment, false);
     // The picture: the week's table, or the scarf where there's no table. Without one, the words go out as they are.
     const table = c.table.enabled ? await weekTable(ctx, { finished: true }).catch((err) => void ctx.log(`wrapped: no table: ${(err as Error).message}`)) : null;
-    if (table) embed.setImage("attachment://table.png").addFields({ name: "☕ This week's table", value: table.text.slice(0, 1024) });
+    if (table) embed.setImage("attachment://table.png").addFields({ name: t(c, "☕ This week's table"), value: table.text.slice(0, 1024) });
     const scarf = !c.table.enabled && c.scarf.enabled ? weekScarf(ctx) : null;
-    if (scarf) embed.setImage("attachment://scarf.png").addFields({ name: "🧶 This week's scarf", value: scarf.text.slice(0, 1024) });
+    if (scarf) embed.setImage("attachment://scarf.png").addFields({ name: t(c, "🧶 This week's scarf"), value: scarf.text.slice(0, 1024) });
     await channel.send({ embeds: [embed], files: table ? [tableFile(table)] : scarf ? [scarfFile(scarf)] : [], allowedMentions: { parse: [] } });
     ctx.log("wrapped: posted");
   },

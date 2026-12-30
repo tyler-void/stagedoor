@@ -6,6 +6,7 @@ import type { Ctx, Feature } from "../context.ts";
 import { menuOf, menuWith } from "./drinks.ts";
 import { serve } from "./tab.ts";
 import { dayKey, daysBefore, fill, hourIn, pick } from "../logic.ts";
+import { t } from "../words.ts";
 
 async function pickCustomerOfTheDay(ctx: Ctx) {
   const c = ctx.config().customerOfTheDay;
@@ -43,15 +44,15 @@ export const cafe: Feature = {
     return [
       new SlashCommandBuilder()
         .setName("order")
-        .setDescription("Order a drink at the café")
+        .setDescription(t(config, "Order a drink at the café"))
         .addStringOption((o) =>
           o
             .setName("drink")
-            .setDescription("What you'd like")
+            .setDescription(t(config, "What you'd like"))
             .setRequired(true)
             .addChoices(...drinks.map((d) => ({ name: d, value: d }))),
         )
-        .addUserOption((o) => o.setName("for").setDescription("Buy it for someone"))
+        .addUserOption((o) => o.setName("for").setDescription(t(config, "Buy it for someone")))
         .toJSON(),
     ];
   },
@@ -59,10 +60,10 @@ export const cafe: Feature = {
   command: {
     async order(ctx, i) {
       const drink = i.options.getString("drink", true);
-      if (!menuOf(ctx)[drink]) return void (await i.reply({ content: "🫗 That's off the menu now.", flags: MessageFlags.Ephemeral })); // picked from an old list
+      if (!menuOf(ctx)[drink]) return void (await i.reply({ content: t(ctx.config(), "🫗 That's off the menu now."), flags: MessageFlags.Ephemeral })); // picked from an old list
       const forUser = i.options.getUser("for");
       const text = serve(ctx, { by: i.user.id, for: forUser?.id ?? i.user.id, drink, channelId: i.channelId });
-      await i.reply({ content: forUser ? `${text}\n-# 🎁 a treat from ${i.user}` : text, allowedMentions: { users: forUser ? [forUser.id] : [] } });
+      await i.reply({ content: forUser ? `${text}\n-# ${t(ctx.config(), "🎁 a treat from {user}", { user: `${i.user}` })}` : text, allowedMentions: { users: forUser ? [forUser.id] : [] } });
     },
   },
 

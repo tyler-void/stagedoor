@@ -13,6 +13,7 @@ import { Events, type GuildMember, MessageFlags, SlashCommandBuilder } from "dis
 import type { BotConfig } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { climb, dayKey, daysBefore, hourIn, isLadderNick, ladder, ladderNick, looksLikeLadder } from "../logic.ts";
+import { t } from "../words.ts";
 
 const ORIGINALS = "nicknames.originals";
 const OPTED_OUT = "nicknames.optout";
@@ -182,8 +183,8 @@ export function ladderLine(ctx: Ctx, userId: string): string | null {
   const n = c.nicknames;
   if (!n.enabled) return null;
   const guild = ctx.guild();
-  if (userId === guild.ownerId || n.exclude.includes(userId)) return "The owner's table: not on the ladder.";
-  if (optedOut(ctx).has(userId)) return `Not on the ladder. \`/${c.commandPrefix}${n.command} on\` (or a "${ladderNick(n.format, 1).replace(/\d+$/, "…")}" nickname) to join.`;
+  if (userId === guild.ownerId || n.exclude.includes(userId)) return t(c, "The owner's table: not on the ladder.");
+  if (optedOut(ctx).has(userId)) return t(c, "Not on the ladder. `{command} on` (or a \"{nick}\" nickname) to join.", { command: `/${c.commandPrefix}${n.command}`, nick: ladderNick(n.format, 1).replace(/\d+$/, "…") });
   const stored = numbersNow(ctx);
   // Before the first run that stores numbers, read them off the nicknames the ladder gave.
   const numberOf = (id: string): number | undefined => {
@@ -193,17 +194,17 @@ export function ladderLine(ctx: Ctx, userId: string): string | null {
   };
   const numbers = new Proxy(stored, { get: (_, id: string) => numberOf(id) });
   const mine = numbers[userId];
-  if (mine === undefined) return "Not on the ladder yet: you get a number at the next daily update.";
+  if (mine === undefined) return t(c, "Not on the ladder yet: you get a number at the next daily update.");
   const name = ladderNick(n.format, mine);
-  if (n.pinned[userId] !== undefined) return `**${name}** · 📌 pinned by the owner`;
+  if (n.pinned[userId] !== undefined) return t(c, "**{nick}** · 📌 pinned by the owner", { nick: name });
   const pins = new Set(Object.keys(n.pinned));
   const rows = ctx.store
     .leaderboard(daysBefore(ctx.now(), c.timeZone, n.windowDays - 1))
     .filter((r) => r.beans > 0 && numbers[r.userId] !== undefined && !pins.has(r.userId));
   const step = climb(rows, userId);
-  if (step === "top") return `**${name}** · top of the ladder 🏆`;
-  if (step === null) return `**${name}** · earn your first bean (a message, voice with friends, /checkin) to climb above everyone who hasn't`;
-  return `**${name}** · ${step.need} more bean${step.need === 1 ? "" : "s"} to pass ${ladderNick(n.format, numbers[step.aheadId] ?? 0)} (numbers update at ${String(n.hour).padStart(2, "0")}:00)`;
+  if (step === "top") return t(c, "**{nick}** · top of the ladder 🏆", { nick: name });
+  if (step === null) return t(c, "**{nick}** · earn your first bean (a message, voice with friends, /checkin) to climb above everyone who hasn't", { nick: name });
+  return t(c, step.need === 1 ? "**{nick}** · {n} more bean to pass {ahead} (numbers update at {hour}:00)" : "**{nick}** · {n} more beans to pass {ahead} (numbers update at {hour}:00)", { nick: name, n: step.need, ahead: ladderNick(n.format, numbers[step.aheadId] ?? 0), hour: String(n.hour).padStart(2, "0") });
 }
 
 export const nicknames: Feature = {
@@ -214,9 +215,9 @@ export const nicknames: Feature = {
     return [
       new SlashCommandBuilder()
         .setName(config.nicknames.command)
-        .setDescription(`Join or leave the "${ladderNick(config.nicknames.format, 1).replace(/\d+$/, "N")}" nickname ladder`.slice(0, 100))
+        .setDescription(t(config, "Join or leave the \"{nick}\" nickname ladder", { nick: ladderNick(config.nicknames.format, 1).replace(/\d+$/, "N") }).slice(0, 100))
         .addStringOption((o) =>
-          o.setName("choice").setDescription("on: get a ladder nickname · off: your own nickname back").setRequired(true).addChoices({ name: "on", value: "on" }, { name: "off", value: "off" }),
+          o.setName("choice").setDescription(t(config, "on: get a ladder nickname · off: your own nickname back")).setRequired(true).addChoices({ name: "on", value: "on" }, { name: "off", value: "off" }),
         )
         .toJSON(),
     ];
@@ -228,7 +229,7 @@ export const nicknames: Feature = {
       const n = ctx.config().nicknames;
       const m = await ctx.guild().members.fetch(i.user.id);
       if (!eligible(ctx, m)) {
-        await i.reply({ content: "Your nickname isn't the ladder's to change (owner, pinned or excluded).", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(ctx.config(), "Your nickname isn't the ladder's to change (owner, pinned or excluded)."), flags: MessageFlags.Ephemeral });
         return;
       }
       const out = optedOut(ctx);
@@ -239,7 +240,7 @@ export const nicknames: Feature = {
         if (m.id in saved && isLadderNick(n.format, m.nickname) && m.manageable) await rename(m, saved[m.id] ?? null, "nickname ladder: left by command");
         forgetOriginal(ctx, m.id);
         ctx.log(`nicknames: ${m.user.username} left the ladder by command`);
-        await i.reply({ content: "Done: you're off the ladder and have your own nickname back. Change your mind with the same command and `on`.", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(ctx.config(), "Done: you're off the ladder and have your own nickname back. Change your mind with the same command and `on`."), flags: MessageFlags.Ephemeral });
         return;
       }
       out.delete(m.id);
@@ -253,7 +254,7 @@ export const nicknames: Feature = {
         await rename(m, nick, "nickname ladder: joined by command");
       }
       ctx.log(`nicknames: ${m.user.username} joined the ladder by command`);
-      await i.reply({ content: `Welcome to the ladder: you're **${nick}** for now. Your real place comes with the next daily update; \`/beans\` shows how to climb.`, flags: MessageFlags.Ephemeral });
+      await i.reply({ content: t(ctx.config(), "Welcome to the ladder: you're **{nick}** for now. Your real place comes with the next daily update; `/beans` shows how to climb.", { nick }), flags: MessageFlags.Ephemeral });
     };
   },
 

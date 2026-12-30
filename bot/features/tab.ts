@@ -7,6 +7,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { fill, pick, usualOf } from "../logic.ts";
+import { t } from "../words.ts";
 import { clockIn } from "./beans.ts";
 import { menuOf } from "./drinks.ts";
 import { loadMembers, loadVisible, roomsFrom } from "../visibility.ts";
@@ -112,9 +113,9 @@ export const tab: Feature = {
         return;
       }
       const drink = Object.keys(menuOf(ctx)).find((d) => `d:${d}` === value || (value.length >= 90 && `d:${d}`.startsWith(value)));
-      if (!c.enabled || !drink) return void (await i.reply({ content: "🫗 That's off the menu now.", flags: MessageFlags.Ephemeral }));
+      if (!c.enabled || !drink) return void (await i.reply({ content: t(ctx.config(), "🫗 That's off the menu now."), flags: MessageFlags.Ephemeral }));
       const now = ctx.now().getTime();
-      if (now - (pressed.get(i.user.id) ?? 0) < 20_000) return void (await i.reply({ content: "🥤 One at a time.", flags: MessageFlags.Ephemeral }));
+      if (now - (pressed.get(i.user.id) ?? 0) < 20_000) return void (await i.reply({ content: t(ctx.config(), "🥤 One at a time."), flags: MessageFlags.Ephemeral }));
       pressed.set(i.user.id, now);
       await i.reply({ content: serve(ctx, { by: i.user.id, for: i.user.id, drink, channelId: i.channelId }), allowedMentions: { parse: [] } });
     },

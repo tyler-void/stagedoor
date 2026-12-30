@@ -4,6 +4,7 @@
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
+import { t } from "../words.ts";
 
 function messageBody(ctx: Ctx) {
   const c = ctx.config().gameRoles;
@@ -58,17 +59,17 @@ export const gameRoles: Feature = {
       const entry = c.roles.find((r) => r.roleId === roleId);
       const member = await ctx.guild().members.fetch(i.user.id);
       if (!c.enabled || !entry) {
-        await i.reply({ content: "That game isn't on the list any more.", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(ctx.config(), "That game isn't on the list any more."), flags: MessageFlags.Ephemeral });
         return;
       }
       const had = member.roles.cache.has(roleId);
       try {
         if (had) await member.roles.remove(roleId, "game role picker");
         else await member.roles.add(roleId, "game role picker");
-        await i.reply({ content: had ? `Removed ${entry.emoji ?? ""} **${entry.label}**: no more pings for it.` : `Added ${entry.emoji ?? ""} **${entry.label}**: you'll be pinged with <@&${roleId}>.`, flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(ctx.config(), had ? "Removed {game}: no more pings for it." : "Added {game}: you'll be pinged with {role}.", { game: `${entry.emoji ?? ""} **${entry.label}**`, role: `<@&${roleId}>` }), flags: MessageFlags.Ephemeral });
       } catch (err) {
         ctx.log(`gameRoles: couldn't change ${entry.label} for ${i.user.username}: ${(err as Error).message}`);
-        await i.reply({ content: "The bot couldn't change that role (it may be above the bot's own). Ask a Café Owner.", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(ctx.config(), "The bot couldn't change that role (it may be above the bot's own). Ask a Café Owner."), flags: MessageFlags.Ephemeral });
       }
     },
   },

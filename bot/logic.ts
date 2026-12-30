@@ -150,7 +150,7 @@ export function cleanOption(raw: string): { ok: true; text: string } | { ok: fal
     .replace(/\s+/g, " ")
     .trim();
   if (!/[\p{L}\p{N}\p{Extended_Pictographic}\p{RI}]/u.test(text)) return { ok: false, why: "there's nothing to read in it" };
-  if (text.length > POLL_OPTION_LENGTH) return { ok: false, why: `it's over ${POLL_OPTION_LENGTH} characters` };
+  if (text.length > POLL_OPTION_LENGTH) return { ok: false, why: "it's over {n} characters" };
   if (/https?:|www\.|discord\.(gg|com)|\b[\w-]+\.(com|net|gg|vn|io|me|xyz)\b/i.test(text)) return { ok: false, why: "no links in answers" };
   if (/<(?:[@#:\/]|a:|t:|id:)|@everyone|@here/i.test(text)) return { ok: false, why: "no tags in answers" };
   return { ok: true, text };
