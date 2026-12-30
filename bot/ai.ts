@@ -7,7 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
 import type { Ctx } from "./context.ts";
-import { dayKey } from "./logic.ts";
+import { dayKey, fill } from "./logic.ts";
 
 let client: Anthropic | null = null;
 
@@ -18,8 +18,16 @@ function anthropic(): Anthropic | null {
   return client;
 }
 
+/** Why there's no answer. `text` with its `values` is what members may be told, in their language. */
 export class AiUnavailable extends Error {
   name = "AiUnavailable";
+  readonly text: string;
+  readonly values: Record<string, string>;
+  constructor(text: string, values: Record<string, string> = {}) {
+    super(fill(text, values));
+    this.text = text;
+    this.values = values;
+  }
 }
 
 /** Whether a call can be made now: switched on, a key, and budget left today. */
@@ -45,7 +53,7 @@ function request(ctx: Ctx, system: string, user: string) {
   if (!c.enabled) throw new AiUnavailable("the AI features are switched off");
   const api = anthropic();
   if (!api) throw new AiUnavailable("no API key (MINI_MONSTER_ANTHROPIC_API_KEY)");
-  if (spentToday(ctx) >= c.dailyBudgetUsd) throw new AiUnavailable(`today's budget ($${c.dailyBudgetUsd.toFixed(2)}) is spent`);
+  if (spentToday(ctx) >= c.dailyBudgetUsd) throw new AiUnavailable("today's budget (${usd}) is spent", { usd: c.dailyBudgetUsd.toFixed(2) });
   return {
     api,
     params: {
@@ -116,7 +124,7 @@ export async function writeWithTools(
   let calls = 0;
   for (let round = 0; ; round++) {
     const last = round >= rounds;
-    if (round > 0 && spentToday(ctx) >= ctx.config().ai.dailyBudgetUsd) throw new AiUnavailable(`today's budget ($${ctx.config().ai.dailyBudgetUsd.toFixed(2)}) is spent`);
+    if (round > 0 && spentToday(ctx) >= ctx.config().ai.dailyBudgetUsd) throw new AiUnavailable("today's budget (${usd}) is spent", { usd: ctx.config().ai.dailyBudgetUsd.toFixed(2) });
     const response = await api.messages.create({
       ...params,
       // Tools come before the system prompt, so this one breakpoint caches both.

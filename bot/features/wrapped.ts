@@ -192,7 +192,7 @@ export const wrapped: Feature = {
     if (table) embed.setImage("attachment://table.png").addFields({ name: t(c, "☕ This week's table"), value: table.text.slice(0, 1024) });
     const scarf = !c.table.enabled && c.scarf.enabled ? weekScarf(ctx) : null;
     if (scarf) embed.setImage("attachment://scarf.png").addFields({ name: t(c, "🧶 This week's scarf"), value: scarf.text.slice(0, 1024) });
-    await channel.send({ embeds: [embed], files: table ? [tableFile(table)] : scarf ? [scarfFile(scarf)] : [], allowedMentions: { parse: [] } });
+    await channel.send({ embeds: [embed], files: table ? [tableFile(table)] : scarf ? [scarfFile(ctx, scarf)] : [], allowedMentions: { parse: [] } });
     ctx.log("wrapped: posted");
   },
 };

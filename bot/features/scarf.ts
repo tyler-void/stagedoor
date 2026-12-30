@@ -36,7 +36,7 @@ export function weekScarf(ctx: Ctx): Scarf | null {
     JSON.parse(ctx.store.get(MOTIF_KEY) ?? "{}"),
   );
   ctx.store.set(MOTIF_KEY, JSON.stringify(motifs));
-  const lanes = pattern.lanes.map((l) => `<@${l.userId}> ${MOTIFS[motifs[l.userId] ?? 0]?.name}`).join(" · ");
+  const lanes = pattern.lanes.map((l) => `<@${l.userId}> ${t(c, MOTIFS[motifs[l.userId] ?? 0]?.name ?? "")}`).join(" · ");
   const text = [
     `${t(c, "**Left to right:**")} ${lanes}${pattern.others ? ` · ${t(c, "and {n} more in the ground yarn", { n: pattern.others })}` : ""}`,
     `-# ${t(c, "One row is 15 minutes, oldest on top. A whole motif takes 2 hours: leave early and it stays unfinished. The ground warms up as the café fills; gold is after midnight.")}`,
@@ -46,7 +46,7 @@ export function weekScarf(ctx: Ctx): Scarf | null {
   return scarf;
 }
 
-export const scarfFile = (s: Scarf) => new AttachmentBuilder(Buffer.from(s.image), { name: "scarf.png", description: "The week in voice at the café, knitted: a lane and a motif for each member" });
+export const scarfFile = (ctx: Ctx, s: Scarf) => new AttachmentBuilder(Buffer.from(s.image), { name: "scarf.png", description: t(ctx.config(), "The week in voice at the café, knitted: a lane and a motif for each member") });
 
 export const scarf: Feature = {
   name: "scarf",
@@ -64,7 +64,7 @@ export const scarf: Feature = {
         await i.editReply(t(ctx.config(), "🧶 No yarn yet: nobody has sat together in voice this week."));
         return;
       }
-      await i.editReply({ content: `${t(ctx.config(), "🧶 **The café's scarf, the last {n} days**", { n: DAYS })}\n${s.text}`, files: [scarfFile(s)], allowedMentions: { parse: [] } });
+      await i.editReply({ content: `${t(ctx.config(), "🧶 **The café's scarf, the last {n} days**", { n: DAYS })}\n${s.text}`, files: [scarfFile(ctx, s)], allowedMentions: { parse: [] } });
     },
   },
 };

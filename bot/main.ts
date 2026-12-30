@@ -128,7 +128,7 @@ client.on(Events.InteractionCreate, async (i) => {
     }
   } catch (err) {
     log(`interaction ${i.isChatInputCommand() ? `/${i.commandName}` : i.id}: ${(err as Error).message}`);
-    if (i.isRepliable() && !i.replied && !i.deferred) await i.reply({ content: t(config, "☕ Something spilled behind the counter. Try again in a moment."), flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (i.isRepliable() && !i.replied && !i.deferred) await i.reply({ content: t(config, "Something spilled behind the counter. Try again in a moment."), flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 });
 
