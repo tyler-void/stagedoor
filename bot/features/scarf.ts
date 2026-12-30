@@ -4,6 +4,7 @@
 import { AttachmentBuilder, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, hourIn, occasionOn } from "../logic.ts";
+import { t } from "../words.ts";
 import { assignMotifs, drawScarf, knit, MOTIFS } from "../scarf.ts";
 
 const DAYS = 7;
@@ -35,24 +36,24 @@ export function weekScarf(ctx: Ctx): Scarf | null {
     JSON.parse(ctx.store.get(MOTIF_KEY) ?? "{}"),
   );
   ctx.store.set(MOTIF_KEY, JSON.stringify(motifs));
-  const lanes = pattern.lanes.map((l) => `<@${l.userId}> ${MOTIFS[motifs[l.userId] ?? 0]?.name}`).join(" · ");
+  const lanes = pattern.lanes.map((l) => `<@${l.userId}> ${t(c, MOTIFS[motifs[l.userId] ?? 0]?.name ?? "")}`).join(" · ");
   const text = [
-    `**Left to right:** ${lanes}${pattern.others ? ` · and ${pattern.others} more in the ground yarn` : ""}`,
-    "-# One row is 15 minutes, oldest on top. A whole motif takes 2 hours: leave early and it stays unfinished. The ground warms up as the café fills; gold is after midnight.",
+    `${t(c, "**Left to right:**")} ${lanes}${pattern.others ? ` · ${t(c, "and {n} more in the ground yarn", { n: pattern.others })}` : ""}`,
+    `-# ${t(c, "One row is 15 minutes, oldest on top. A whole motif takes 2 hours: leave early and it stays unfinished. The ground warms up as the café fills; gold is after midnight.")}`,
   ].join("\n");
   const scarf = { image: drawScarf(pattern, motifs), text };
   made = { at: now, scarf };
   return scarf;
 }
 
-export const scarfFile = (s: Scarf) => new AttachmentBuilder(Buffer.from(s.image), { name: "scarf.png", description: "The week in voice at the café, knitted: a lane and a motif for each member" });
+export const scarfFile = (ctx: Ctx, s: Scarf) => new AttachmentBuilder(Buffer.from(s.image), { name: "scarf.png", description: t(ctx.config(), "The week in voice at the café, knitted: a lane and a motif for each member") });
 
 export const scarf: Feature = {
   name: "scarf",
 
   commands(config) {
     if (!config.scarf.enabled || !config.voice.enabled) return [];
-    return [new SlashCommandBuilder().setName("scarf").setDescription("The café's week in voice, knitted into a scarf").toJSON()];
+    return [new SlashCommandBuilder().setName("scarf").setDescription(t(config, "The café's week in voice, knitted into a scarf")).toJSON()];
   },
 
   command: {
@@ -60,10 +61,10 @@ export const scarf: Feature = {
       await i.deferReply();
       const s = weekScarf(ctx);
       if (!s) {
-        await i.editReply("🧶 No yarn yet: nobody has sat together in voice this week.");
+        await i.editReply(t(ctx.config(), "🧶 No yarn yet: nobody has sat together in voice this week."));
         return;
       }
-      await i.editReply({ content: `🧶 **The café's scarf, the last ${DAYS} days**\n${s.text}`, files: [scarfFile(s)], allowedMentions: { parse: [] } });
+      await i.editReply({ content: `${t(ctx.config(), "🧶 **The café's scarf, the last {n} days**", { n: DAYS })}\n${s.text}`, files: [scarfFile(ctx, s)], allowedMentions: { parse: [] } });
     },
   },
 };

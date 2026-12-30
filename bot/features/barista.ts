@@ -9,9 +9,11 @@ import { type VoiceState, type VoiceBasedChannel, type GuildMember, ButtonStyle,
 import { AiUnavailable, aiReady, writeWithTools } from "../ai.ts";
 import { ASK_TOOLS, DRINK_TOOL, line, MOVE_TOOL, namesOf, Refs, runAskTool } from "../askTools.ts";
 import { inScope } from "../config.ts";
+import type { BotConfig } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
 import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, isLadderNick, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
+import { t } from "../words.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
 import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
@@ -440,24 +442,24 @@ const WAIT_MS = 5 * 60_000;
 /** Questions that already led to a button, so one can't lead to a row of them. */
 const buttoned = new WeakSet<Question>();
 
-/** Moves these people, as things are now. One line for each, naming who it really was. */
-async function carryOut(ctx: Ctx, askerId: string, hereId: string, toId: string, ids: string[]): Promise<string[]> {
-  if (!mayMove(ctx, askerId)) return ["Refused: the person asking may not move people."];
+/** Moves these people, as things are now. One line for each, naming who it really was: in English for the model, in the settings' language when members read it. */
+async function carryOut(ctx: Ctx, askerId: string, hereId: string, toId: string, ids: string[], c: Pick<BotConfig, "words"> = { words: "en" }): Promise<string[]> {
+  if (!mayMove(ctx, askerId)) return [t(c, "Refused: the person asking may not move people.")];
   const { rooms, seated } = seatedNow(ctx, hereId);
   const to = rooms.find((r) => r.id === toId);
-  if (!to) return ["No such room in the list."];
+  if (!to) return [t(c, "No such room in the list.")];
   const done: string[] = [];
   for (const id of ids) {
     const seat = seated.find((v) => v.id === id);
-    if (!seat) done.push(`<@${id}>: doesn't sit in a room in the list any more`);
-    else if (seat.channelId === to.id) done.push(`<@${id}>: is there already`);
+    if (!seat) done.push(t(c, "{user}: doesn't sit in a room in the list any more", { user: `<@${id}>` }));
+    else if (seat.channelId === to.id) done.push(t(c, "{user}: is there already", { user: `<@${id}>` }));
     else {
       try {
         await seat.setChannel(to, `asked for by ${ctx.guild().members.cache.get(askerId)?.user.username ?? askerId}`);
         ctx.log(`move: ${seat.member.user.username} to ${to.name}, asked for by ${askerId}`);
-        done.push(`<@${id}>: moved to <#${to.id}>`);
+        done.push(t(c, "{user}: moved to {room}", { user: `<@${id}>`, room: `<#${to.id}>` }));
       } catch (err) {
-        done.push(`<@${id}>: not moved (${(err as Error).message.slice(0, 100)})`);
+        done.push(t(c, "{user}: not moved ({why})", { user: `<@${id}>`, why: (err as Error).message.slice(0, 100) }));
       }
     }
   }
@@ -535,7 +537,7 @@ async function onMoveButton(ctx: Ctx, i: ButtonInteraction, value: string): Prom
   waiting.delete(key); // before anything slow, so a second press finds nothing
   if (what !== "yes") return void (await i.update({ content: say.dropped, components: [] }));
   await i.deferUpdate();
-  const done = await carryOut(ctx, w.askerId, w.hereId, w.toId, w.ids);
+  const done = await carryOut(ctx, w.askerId, w.hereId, w.toId, w.ids, ctx.config());
   await i.editReply({ content: done.join("\n").slice(0, 2000), components: [], allowedMentions: { parse: [] } });
 }
 
@@ -688,7 +690,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
   const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
   const sources = cited.map((n) => {
     const h = refs.list[n - 1]!;
-    return h.channelId === "valorant" ? `[${n}] match log` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
+    return h.channelId === "valorant" ? `[${n}] ${t(c, "match log")}` : `[[${n}]](https://discord.com/channels/${c.guildId}/${h.channelId}/${h.messageId})`;
   });
   return { answer, sources, calls, count: ctx.store.countMessages({ within: visible }), question: plainQuestion };
 }
@@ -754,15 +756,15 @@ export const barista: Feature = {
       out.push(
         new SlashCommandBuilder()
           .setName("ask")
-          .setDescription("Ask the café's bot: answers from the server's chat history and Valorant matches")
-          .addStringOption((o) => o.setName("question").setDescription("What do you want to know?").setRequired(true).setMaxLength(300))
+          .setDescription(t(config, "Ask the café's bot: answers from the server's chat history and Valorant matches"))
+          .addStringOption((o) => o.setName("question").setDescription(t(config, "What do you want to know?")).setRequired(true).setMaxLength(300))
           .toJSON(),
       );
     }
     if (config.ai.index.enabled) {
       out.push(
-        new SlashCommandBuilder().setName("forget-me").setDescription("The bot forgets your messages and stops keeping new ones").toJSON(),
-        new SlashCommandBuilder().setName("remember-me").setDescription("Let the bot keep your messages again (for /ask)").toJSON(),
+        new SlashCommandBuilder().setName("forget-me").setDescription(t(config, "The bot forgets your messages and stops keeping new ones")).toJSON(),
+        new SlashCommandBuilder().setName("remember-me").setDescription(t(config, "Let the bot keep your messages again (for /ask)")).toJSON(),
       );
     }
     return out;
@@ -773,11 +775,11 @@ export const barista: Feature = {
       const c = ctx.config();
       const question = i.options.getString("question", true);
       if (!aiReady(ctx)) {
-        await i.reply({ content: "😴 The bot is on break (the AI is off or today's budget is spent). Try again tomorrow!", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(c, "😴 The bot is on break (the AI is off or today's budget is spent). Try again tomorrow!"), flags: MessageFlags.Ephemeral });
         return;
       }
       if (!underLimit(ctx, i.user.id)) {
-        await i.reply({ content: `☕ That's ${c.ai.ask.perUserPerHour} questions this hour. Give it a rest for a bit.`, flags: MessageFlags.Ephemeral });
+        await i.reply({ content: t(c, "☕ That's {n} questions this hour. Give it a rest for a bit.", { n: c.ai.ask.perUserPerHour }), flags: MessageFlags.Ephemeral });
         return;
       }
       await i.deferReply();
@@ -788,26 +790,26 @@ export const barista: Feature = {
             new EmbedBuilder()
               .setColor(0x8b5a2b)
               .setAuthor({ name: `☕ ${asked.slice(0, 200)}` })
-              .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# Sources: ${sources.join(" · ")}` : ""}`)
-              .setFooter({ text: `${c.ai.model} · ${calls ? `${calls} searches · ` : ""}${count} messages` }),
+              .setDescription(`${answer.slice(0, 3700)}${sources.length ? `\n\n-# ${t(c, "Sources:")} ${sources.join(" · ")}` : ""}`)
+              .setFooter({ text: `${c.ai.model} · ${calls ? `${t(c, "{n} searches", { n: calls })} · ` : ""}${t(c, "{n} messages", { n: count })}` }),
           ],
           allowedMentions: { parse: [] },
         });
       } catch (err) {
         ctx.log(`ask: ${(err as Error).message}`);
-        await i.editReply(err instanceof AiUnavailable ? `😴 No answer this time: ${err.message}.` : "☕ Something spilled behind the counter. Try again in a moment.");
+        await i.editReply(err instanceof AiUnavailable ? t(c, "😴 No answer this time: {why}.", { why: t(c, err.text, err.values) }) : t(c, "☕ Something spilled behind the counter. Try again in a moment."));
       }
     },
 
     async "forget-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, true);
       ctx.store.set(FORGOTTEN, String(ctx.now().getTime()));
-      await i.reply({ content: "🧽 Done: the bot forgot your messages and won't keep new ones. /remember-me undoes this.", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: t(ctx.config(), "🧽 Done: the bot forgot your messages and won't keep new ones. /remember-me undoes this."), flags: MessageFlags.Ephemeral });
     },
 
     async "remember-me"(ctx, i) {
       ctx.store.setOptOut(i.user.id, false);
-      await i.reply({ content: "The bot will keep your new messages again, so /ask can find them.", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: t(ctx.config(), "The bot will keep your new messages again, so /ask can find them."), flags: MessageFlags.Ephemeral });
     },
   },
 

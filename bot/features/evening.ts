@@ -7,6 +7,7 @@ import { z } from "zod";
 import { aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { cut, dayKey, hourIn, occasionOn, pick, POLL_OPTION_LENGTH } from "../logic.ts";
+import { t as say } from "../words.ts";
 import { canAddOptions, sendPoll } from "./polls.ts";
 
 const Topic = z.object({
@@ -46,21 +47,21 @@ async function makeTopic(ctx: Ctx): Promise<Topic> {
     }
   }
   const fresh = c.evening.prompts.filter((p) => !recent.includes(p));
-  return { kind: "question", question: pick(fresh.length ? fresh : c.evening.prompts) ?? "What's everyone up to tonight?", options: [] };
+  return { kind: "question", question: pick(fresh.length ? fresh : c.evening.prompts) ?? say(c, "What's everyone up to tonight?"), options: [] };
 }
 
 async function serve(ctx: Ctx, channel: TextBasedChannel & { send: Function }) {
   const t = await makeTopic(ctx);
   ctx.store.addTopic(t.question, ctx.now().getTime());
   if (t.kind === "poll" && canAddOptions(ctx)) {
-    await sendPoll(ctx, channel, "🗣️ **Tonight at the café:**", t.question, t.options, ctx.config().evening.pollHours);
+    await sendPoll(ctx, channel, say(ctx.config(), "🗣️ **Tonight at the café:**"), t.question, t.options, ctx.config().evening.pollHours);
   } else if (t.kind === "poll") {
     await channel.send({
-      content: "🗣️ **Tonight at the café:**",
+      content: say(ctx.config(), "🗣️ **Tonight at the café:**"),
       poll: { question: { text: t.question }, answers: t.options.map((text) => ({ text })), duration: ctx.config().evening.pollHours, allowMultiselect: false },
     });
   } else {
-    await channel.send(`🗣️ **Tonight at the café:** ${t.question}`);
+    await channel.send(`${say(ctx.config(), "🗣️ **Tonight at the café:**")} ${t.question}`);
   }
   ctx.log(`evening: ${t.kind}: ${t.question}`);
 }
@@ -70,17 +71,17 @@ export const evening: Feature = {
 
   commands(config) {
     if (!config.evening.enabled) return [];
-    return [new SlashCommandBuilder().setName("topic").setDescription("Get a conversation started").toJSON()];
+    return [new SlashCommandBuilder().setName("topic").setDescription(say(config, "Get a conversation started")).toJSON()];
   },
 
   command: {
     async topic(ctx, i) {
       if (ctx.now().getTime() - lastServed < 30 * 60_000) {
-        await i.reply({ content: "☕ A topic was served less than 30 minutes ago. Talk about that one first!", flags: MessageFlags.Ephemeral });
+        await i.reply({ content: say(ctx.config(), "☕ A topic was served less than 30 minutes ago. Talk about that one first!"), flags: MessageFlags.Ephemeral });
         return;
       }
       lastServed = ctx.now().getTime();
-      await i.reply({ content: "☕ Coming right up…", flags: MessageFlags.Ephemeral });
+      await i.reply({ content: say(ctx.config(), "☕ Coming right up…"), flags: MessageFlags.Ephemeral });
       if (i.channel && "send" in i.channel) await serve(ctx, i.channel);
     },
   },

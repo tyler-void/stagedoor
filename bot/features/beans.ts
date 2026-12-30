@@ -6,6 +6,7 @@ import { EmbedBuilder, Events, MessageFlags, SlashCommandBuilder } from "discord
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { checkinBeans, countedVoice, dayKey, daysBefore, duration, fill, hourIn, isNight, nextRank, nextStreak, rankChanges, rankFor } from "../logic.ts";
+import { t } from "../words.ts";
 import { checkAchievements } from "./achievements.ts";
 import { ladderLine } from "./nicknames.ts";
 
@@ -37,7 +38,7 @@ export async function updateRanks(ctx: Ctx, userIds: Iterable<string>) {
       ctx.log(`rank: ${member.user.username} → ${target?.name ?? "(none)"} (${beans} beans)`);
       if (add.length && target && c.announceChannelId) {
         const channel = guild.channels.cache.get(c.announceChannelId);
-        if (channel?.isTextBased()) await channel.send({ content: `🎉 ${member} is now **${target.name}**! (${beans} beans this month)`, allowedMentions: { users: [member.id] } });
+        if (channel?.isTextBased()) await channel.send({ content: t(ctx.config(), "🎉 {user} is now **{rank}**! ({beans} beans this month)", { user: `${member}`, rank: target.name, beans }), allowedMentions: { users: [member.id] } });
       }
     } catch (err) {
       ctx.log(`rank: couldn't update ${member.user.username}: ${(err as Error).message}`);
@@ -92,13 +93,13 @@ export const beans: Feature = {
     return [
       new SlashCommandBuilder()
         .setName("beans")
-        .setDescription("Your coffee beans, café rank and time at the café")
-        .addUserOption((o) => o.setName("member").setDescription("Someone else's instead")),
+        .setDescription(t(config, "Your coffee beans, café rank and time at the café"))
+        .addUserOption((o) => o.setName("member").setDescription(t(config, "Someone else's instead"))),
       new SlashCommandBuilder()
         .setName("leaderboard")
-        .setDescription("The café's most loyal customers")
-        .addStringOption((o) => o.setName("period").setDescription("Which period (default: this week)").addChoices({ name: "this week", value: "7" }, { name: "this month", value: "30" }, { name: "all time", value: "all" })),
-      new SlashCommandBuilder().setName("checkin").setDescription("Clock in at the café: beans every day, more for a streak"),
+        .setDescription(t(config, "The café's most loyal customers"))
+        .addStringOption((o) => o.setName("period").setDescription(t(config, "Which period (default: this week)")).addChoices({ name: t(config, "this week"), value: "7" }, { name: t(config, "this month"), value: "30" }, { name: t(config, "all time"), value: "all" })),
+      new SlashCommandBuilder().setName("checkin").setDescription(t(config, "Clock in at the café: beans every day, more for a streak")),
     ].map((b) => b.toJSON());
   },
 
@@ -115,15 +116,15 @@ export const beans: Feature = {
       const embed = new EmbedBuilder()
         .setColor(0x8b5a2b)
         .setAuthor({ name: user.displayName ?? user.username, iconURL: user.displayAvatarURL() })
-        .setTitle(`☕ ${rank?.name ?? "Walk-in customer"}`)
-        .setDescription(next ? `**${window.beans}** beans in the last ${c.beans.windowDays} days · ${next.beans - window.beans} more for **${next.name}**` : `**${window.beans}** beans in the last ${c.beans.windowDays} days · top rank!`)
+        .setTitle(`☕ ${rank?.name ?? t(c, "Walk-in customer")}`)
+        .setDescription(next ? t(c, "**{beans}** beans in the last {days} days · {more} more for **{rank}**", { beans: window.beans, days: c.beans.windowDays, more: next.beans - window.beans, rank: next.name }) : t(c, "**{beans}** beans in the last {days} days · top rank!", { beans: window.beans, days: c.beans.windowDays }))
         .addFields(
-          { name: "This week", value: `${week.beans} beans · 🎙️ ${duration(week.voiceSeconds)} · 💬 ${week.messages}`, inline: false },
-          { name: "All time", value: `${all.beans} beans · 🎙️ ${duration(all.voiceSeconds)} · 💬 ${all.messages}`, inline: false },
-          { name: "Check-in streak", value: streak.lastDay ? `🔥 ${streak.streak} day${streak.streak === 1 ? "" : "s"} (last: ${streak.lastDay})` : "never checked in: try /checkin", inline: false },
+          { name: t(c, "This week"), value: `${week.beans} beans · 🎙️ ${duration(week.voiceSeconds)} · 💬 ${week.messages}`, inline: false },
+          { name: t(c, "All time"), value: `${all.beans} beans · 🎙️ ${duration(all.voiceSeconds)} · 💬 ${all.messages}`, inline: false },
+          { name: t(c, "Check-in streak"), value: streak.lastDay ? t(c, streak.streak === 1 ? "🔥 {n} day (last: {day})" : "🔥 {n} days (last: {day})", { n: streak.streak, day: streak.lastDay }) : t(c, "never checked in: try /checkin"), inline: false },
         );
       const ladder = ladderLine(ctx, user.id);
-      if (ladder) embed.addFields({ name: "🪜 Nickname ladder", value: ladder, inline: false });
+      if (ladder) embed.addFields({ name: t(c, "🪜 Nickname ladder"), value: ladder, inline: false });
       await i.reply({ embeds: [embed] });
     },
 
@@ -134,9 +135,9 @@ export const beans: Feature = {
       const rows = ctx.store.leaderboard(since, 10);
       const medal = ["🥇", "🥈", "🥉"];
       const lines = rows.map((r, n) => `${medal[n] ?? `\`${n + 1}.\``} <@${r.userId}> · **${r.beans}** beans · 🎙️ ${duration(r.voiceSeconds)} · 💬 ${r.messages}`);
-      const title = period === "all" ? "all time" : period === "7" ? "this week" : "this month";
+      const title = t(c, period === "all" ? "all time" : period === "7" ? "this week" : "this month");
       await i.reply({
-        embeds: [new EmbedBuilder().setColor(0x8b5a2b).setTitle(`☕ Most loyal customers, ${title}`).setDescription(lines.join("\n") || "Nobody yet. The café just opened!")],
+        embeds: [new EmbedBuilder().setColor(0x8b5a2b).setTitle(t(c, "☕ Most loyal customers, {period}", { period: title })).setDescription(lines.join("\n") || t(c, "Nobody yet. The café just opened!"))],
         allowedMentions: { users: [] },
       });
     },

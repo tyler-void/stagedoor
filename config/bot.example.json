@@ -2,6 +2,7 @@
   "$comment": "mini-monster's settings. Copy to config/bot.json, put your server's IDs in (stagedoor server roles / server channels list them), and turn features on. The bot rereads this file when it changes.",
   "guildId": "100000000000000000",
   "timeZone": "Asia/Ho_Chi_Minh",
+  "words": "vi",
   "commandPrefix": "",
   "onlyChannels": [],
   "voice": {

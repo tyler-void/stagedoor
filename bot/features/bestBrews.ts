@@ -5,13 +5,15 @@ import { EmbedBuilder, Events, type Message, type MessageReaction, type PartialM
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { loadVisible } from "../visibility.ts";
+import { t } from "../words.ts";
+import type { BotConfig } from "../config.ts";
 
-function post(message: Message, count: number, emoji: string) {
+function post(c: BotConfig, message: Message, count: number, emoji: string) {
   const image = message.attachments.find((a) => a.contentType?.startsWith("image/"));
   const embed = new EmbedBuilder()
     .setColor(0xc27c4e)
     .setAuthor({ name: message.member?.displayName ?? message.author.username, iconURL: message.author.displayAvatarURL() })
-    .setDescription(`${message.content.slice(0, 3900) || "*(no text)*"}\n\n[Jump to the message](${message.url})`)
+    .setDescription(`${message.content.slice(0, 3900) || t(c, "*(no text)*")}\n\n[${t(c, "Jump to the message")}](${message.url})`)
     .setTimestamp(message.createdAt);
   if (image) embed.setImage(image.url);
   return { content: `${emoji} **${count}** · <#${message.channelId}>`, embeds: [embed], allowedMentions: { parse: [] } };
@@ -43,14 +45,14 @@ async function onReaction(ctx: Ctx, reaction: MessageReaction | PartialMessageRe
   if (postId) {
     if (!(await allowed())) return;
     const existing = await board.messages.fetch(postId).catch(() => null);
-    if (existing) await existing.edit(post(message, count, c.emoji));
+    if (existing) await existing.edit(post(ctx.config(), message, count, c.emoji));
     return;
   }
   if (count < c.threshold || posting.has(message.id)) return;
   posting.add(message.id);
   try {
     if (!(await allowed())) return;
-    const sent = await board.send(post(message, count, c.emoji));
+    const sent = await board.send(post(ctx.config(), message, count, c.emoji));
     ctx.store.setBrewPost(message.id, sent.id);
   } finally {
     posting.delete(message.id);

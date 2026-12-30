@@ -8,6 +8,8 @@ import type { Pin, Rank } from "./logic.ts";
 export interface BotConfig {
   guildId: string;
   timeZone: string;
+  /** The language of the bot's own fixed texts (words.ts): "en" or "vi". Texts that are settings are in whatever you write them in. */
+  words: "en" | "vi";
   /** Put before every slash command's name, e.g. "dev-" for a test bot: /dev-ask next to the real /ask. */
   commandPrefix: string;
   /**
@@ -86,6 +88,7 @@ export interface BotConfig {
 const DEFAULTS: BotConfig = {
   guildId: "",
   timeZone: "UTC",
+  words: "en",
   commandPrefix: "",
   onlyChannels: [],
   voice: { enabled: false, minHumans: 2, ignoreChannels: [] },
@@ -170,6 +173,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (typeof v !== "string" || !SNOWFLAKE.test(v)) problems.push(`${path} must be a Discord ID (digits), not ${JSON.stringify(v)}`);
   };
   id("guildId", c.guildId);
+  if (c.words !== "en" && c.words !== "vi") problems.push('words must be "en" or "vi"');
   try {
     new Intl.DateTimeFormat("en", { timeZone: c.timeZone });
   } catch {
