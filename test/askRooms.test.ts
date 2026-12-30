@@ -20,7 +20,7 @@ mock.module("../bot/ai.ts", () => ({
     return { text: await call(run), calls: 0 };
   },
 }));
-const { barista, calledWith, ordersMove, selfKnowledge } = await import("../bot/features/barista.ts");
+const { untagged, barista, calledWith, ordersMove, selfKnowledge } = await import("../bot/features/barista.ts");
 const { bestBrews } = await import("../bot/features/bestBrews.ts");
 
 beforeEach(() => {
@@ -632,3 +632,28 @@ test("saying hello to the bot clocks in once, and says so even when it's asleep"
   const late = await chat(s, `<@${BOT}> alo`, { settings: { perUserPerHour: 0 } });
   expect(late.replies).toEqual([{ content: expect.stringContaining("😴\n-# ☕ <@ben> clocked in"), allowedMentions: { parse: [] } }]);
 });
+
+test("an answer doesn't start or end with the tag of whoever asked; others' tags stay", () => {
+  expect(untagged("<@1>, đi đâu đó", "1")).toBe("đi đâu đó");
+  expect(untagged("Ờ, tao nghe, <@1>.", "1")).toBe("Ờ, tao nghe.");
+  expect(untagged("<@2> với <@1> đang ngồi", "1")).toBe("<@2> với <@1> đang ngồi");
+});
+
+test("he's told the day, and what the person asked about wrote and was told, but nothing of someone who asked to be forgotten", async () => {
+  const s = server();
+  s.ctx.now = () => new Date("2026-12-30T08:00:00Z");
+  const say = (messageId: string, authorId: string, content: string, channelId = "1") => s.store.indexMessage({ messageId, channelId, authorId, author: authorId, at: 1000 + Number(messageId), content });
+  say("11", "ann", "tao hứa cuối năm leo Immortal");
+  say("12", "ann", "ok");
+  say("13", "bot", "<@ann> nợ quán hai ly cà phê");
+  say("14", "ann", "bí mật trong phòng nhân viên", "3");
+  const all = (await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all;
+  expect(all).toMatch(/Wednesday,? 30 December 2026/);
+  const about = all.slice(all.indexOf("Written by <@ann>"));
+  expect(about).toContain("leo Immortal");
+  expect(about.slice(0, about.indexOf("Latest messages"))).not.toMatch(/: ok\n|bí mật/);
+  s.store.setOptOut("ann", true);
+  expect((await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all).not.toContain("Written by");
+  s.store.setOptOut("ann", false);
+});
+

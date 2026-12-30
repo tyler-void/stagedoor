@@ -289,21 +289,23 @@ export function daysBetween(earlier: string, later: string): number {
 
 /**
  * A full-text query from a question: its words (accents don't matter to the index), each quoted so
- * nothing in them is read as query syntax, joined with OR. Null when there's nothing to search for.
+ * nothing in them is read as query syntax, joined with OR. Words that stand side by side are looked
+ * for together too: most Vietnamese words are two syllables ("đấm nhau"), and either one alone finds
+ * anything. Null when there's nothing to search for.
  */
 export function searchQuery(question: string, max = 12): string | null {
-  const words = question
-    .toLowerCase()
-    .normalize("NFC")
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
-  const unique = [...new Set(words)].slice(0, max);
-  return unique.length ? unique.map((w) => `"${w}"`).join(" OR ") : null;
+  const all = question.toLowerCase().normalize("NFC").split(/[^\p{L}\p{N}]+/u);
+  const telling = (w: string | undefined) => w !== undefined && w.length >= 2 && !STOPWORDS.has(w);
+  const words = [...new Set(all.filter(telling))].slice(0, max);
+  const pairs = [...new Set(all.flatMap((w, n) => (telling(w) && telling(all[n + 1]) ? [`${w} ${all[n + 1]}`] : [])))].slice(0, max);
+  return words.length ? [...pairs, ...words].map((w) => `"${w}"`).join(" OR ") : null;
 }
 
 const STOPWORDS = new Set([
   "the", "and", "for", "what", "who", "when", "where", "why", "how", "did", "does", "was", "were", "are", "is", "you", "we", "our", "that", "this", "with", "about", "have", "has", "can", "it", "of", "to", "in", "on", "at", "do", "be",
   "là", "và", "của", "có", "không", "gì", "ai", "nào", "khi", "đã", "được", "cho", "này", "thì", "mà", "với", "những", "các", "một", "bao", "nhiêu", "sao", "vậy", "nhỉ", "à", "ạ", "ơi", "hả",
+  // How people talk to and about each other here, in every other message.
+  "chú", "tao", "mày", "tui", "tôi", "mình", "tụi", "bây", "nó", "ổng", "bả", "thằng", "đứa", "mấy", "kia", "đó", "đây", "kìa", "thế", "rồi", "đang", "còn", "cũng", "đi", "ở", "ra", "vô", "vào", "lại", "nha", "nhé", "nè", "dạ", "ừ", "thôi", "thui", "zậy", "zay", "hông", "hong", "ko", "khong", "duoc", "dc", "đc", "nay",
 ]);
 
 /** One line of daily-drip's match log, checked; null if it isn't a match row. */

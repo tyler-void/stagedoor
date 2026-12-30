@@ -1,4 +1,4 @@
-// New drinks for the menu. A member asks the bot for one (a tool of ../askTools.ts); a card goes to the
+// New drinks and dishes for the menu. A member asks the bot for one (a tool of ../askTools.ts); a card goes to the
 // order channel, where a Café Owner or a role from the settings says yes or no. A yes is on the menu
 // from the next day on, with lines the AI writes, and the same people can take it off again.
 
@@ -96,8 +96,8 @@ export async function suggest(ctx: Ctx, by: string, input: unknown): Promise<str
   if (!order.enabled || !order.suggest.enabled) return "Refused: the menu takes no ideas.";
   const { name = "", emoji = "" } = (input ?? {}) as { name?: string; emoji?: string };
   const clean = cleanOption(name.replace(/[*_~|`\\[\](){}<>#]|\p{Extended_Pictographic}\uFE0F?/gu, (c) => (c === "<" ? c : " ")));
-  if (!clean.ok || clean.text.length > 30 || foldName(clean.text).length < 2) return "Refused: a drink needs a plain name of 2 to 30 characters, without links or tags.";
-  const cup = /^\p{Extended_Pictographic}\uFE0F?$/u.test(emoji.trim()) ? emoji.trim() : "🥤";
+  if (!clean.ok || clean.text.length > 30 || foldName(clean.text).length < 2) return "Refused: it needs a plain name of 2 to 30 characters, without links or tags.";
+  const cup = /^\p{Extended_Pictographic}\uFE0F?$/u.test(emoji.trim()) ? emoji.trim() : "🍽️";
   const full = `${cup} ${clean.text}`;
   const all = ideas(ctx).filter((i) => i.state !== "open" || ctx.now().getTime() - i.at < OPEN_MS);
   const same = (n: string) => foldName(n) === foldName(full);
@@ -128,7 +128,7 @@ async function linesFor(ctx: Ctx, name: string): Promise<string[]> {
   const plain = s.lines.map((l) => fill(l, { drink: name, for: "{for}" }));
   const examples = Object.values(ctx.config().order.menu).flatMap((l) => l.slice(0, 1)).slice(0, 7);
   try {
-    const { lines } = await writeJson(ctx, "drink lines", Lines, `A drink was added to the café's menu. Write 12 lines, one of which is posted when it's ordered. Each is under 100 characters, has {for} exactly once (the person who gets it), and starts with the drink's emoji. Dry and surprising, 12 different jokes; mostly Vietnamese with a little English, in the voice of the examples, not in yours. No insults, nothing about looks, family or illness.\nExamples:\n${examples.join("\n")}`, `The drink: ${name}`);
+    const { lines } = await writeJson(ctx, "drink lines", Lines, `A drink or dish was added to the café's menu. Write 12 lines, one of which is posted when it's ordered. Each is under 100 characters, has {for} exactly once (the person who gets it), and starts with its emoji. For a dish, joke about eating, not drinking. Dry and surprising, 12 different jokes; mostly Vietnamese with a little English, in the voice of the examples, not in yours. No insults, nothing about looks, family or illness.\nExamples:\n${examples.join("\n")}`, `Added: ${name}`);
     const good = [...new Set(lines.map((l) => l.replace(/\s+/g, " ").trim()))].filter((l) => l.length <= 160 && l.split("{for}").length === 2 && !/@|https?:|<[#&]/.test(l));
     if (good.length >= 4) return good.slice(0, 12);
     ctx.log(`drinks: only ${good.length} usable lines for ${name}`);
