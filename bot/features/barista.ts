@@ -11,7 +11,7 @@ import { ASK_TOOLS, DRINK_TOOL, line, MOVE_TOOL, namesOf, Refs, runAskTool } fro
 import { inScope } from "../config.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { ASK_MEMORY_MS, type IndexEntry } from "../store.ts";
-import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
+import { ACHIEVEMENTS, dayKey, daysBefore, duration, fill, foldName, isLadderNick, peopleIn, rankFor, searchQuery, talkedAbout, untag } from "../logic.ts";
 import { loadVisible, roomsFrom } from "../visibility.ts";
 import { clockIn, greets } from "./beans.ts";
 import { menuOf, suggest } from "./drinks.ts";
@@ -250,8 +250,8 @@ export function selfKnowledge(ctx: Ctx): string {
   const nag = c.order.enabled && c.order.nag.enabled;
   const asked = [
     c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to such an answer of yours in the chat" : ""}: talk to you. You can look up ${c.ai.index.enabled ? "old messages in open channels, " : ""}who sits in which voice room${c.order.enabled ? ", who ordered what" : ""}${c.beans.enabled ? ", the leaderboards" : ""}${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
-    c.order.enabled && "/order: a drink from the menu, for oneself or someone else. You keep the tab",
-    c.order.enabled && c.order.suggest.enabled && c.ai.ask.enabled && `asking you to add a new drink: you put it up in <#${c.order.suggest.channelId}>, and if it's approved it's on the menu the next day; one waiting idea each`,
+    c.order.enabled && "/order: a drink or dish from the menu, for oneself or someone else. You keep the tab",
+    c.order.enabled && c.order.suggest.enabled && c.ai.ask.enabled && `asking you to add a new drink or dish: you put it up in <#${c.order.suggest.channelId}>, and if it's approved it's on the menu the next day; one waiting idea each`,
     c.beans.enabled && "/checkin, or greeting you in the chat, or ordering a drink: clocks one in for the day, once, for beans, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
     c.achievements.enabled && "/achievements: badges like Night Owl and Ride or Die",
     c.table.enabled && c.voice.enabled && "/table: the week in voice as drink rings on one table",
@@ -519,7 +519,7 @@ async function movePeople(ctx: Ctx, q: Question, input: unknown): Promise<string
     buttoned.delete(q);
     return `Nobody moved: the confirmation couldn't be posted (${(err as Error).message.slice(0, 100)}).`;
   }
-  return ["Nobody has moved. Their own message doesn't plainly order this, so a button was posted that only they can press. Say that, briefly, if it matters.", ...problems].join("\n");
+  return [`Nobody has moved yet. A button was posted here for <@${q.userId}>, who is talking to you: only they can press it, not the people to be moved. Tell them to press it, in a few words.`, ...problems].join("\n");
 }
 
 /** A press on such a button. */
@@ -567,6 +567,8 @@ const mayQuote = (ctx: Ctx, m: Message) => {
 
 /** An answer without its citation numbers. */
 const uncited = (answer: string) => answer.replace(/\s*\[\d+\]/g, "").trim();
+/** Without the tag of whoever asked, called out in front or at the end ("<@1>, …", "…, <@1>."): the reply already points at them. One that belongs to the sentence stays. */
+export const untagged = (answer: string, askerId: string) => answer.replace(new RegExp(`^<@!?${askerId}>\\s*[,:]\\s*(?=\\S)`), "").replace(new RegExp(`(?<=\\S),\\s*<@!?${askerId}>\\s*([.!?]*)$`), "$1");
 
 interface Question {
   userId: string;
@@ -580,8 +582,20 @@ interface Question {
 }
 type HasMessages = { messages: { fetch(options: { limit: number }): Promise<ReadonlyMap<string, Message>> } };
 
+/** What made his answers sound like a machine's, in what he was asked in the last days of 2026. */
+const HOW_TO_TALK = [
+  "How to talk:",
+  "- Take a joke as a joke and play along: asked to do something silly or impossible, answer in the bit with something funny, never with a rule, a refusal or a list of what you can't do. Only say what you can't do if they really want it done, and then in half a sentence. Never claim that something really happened that didn't.",
+  "- Asked to roast someone, roast them: one dry line about something they really did or wrote here.",
+  "- Look at what you said before in this conversation: don't use the same complaint, joke or closing line twice. Guarding bikes and telling people to order are spice, not the meal: at most one answer in five mentions either.",
+  "- Follow the chat: the latest messages show what they're on about and in what mood. Pick up a detail of it, and match how they talk. Only be salty with someone who's salty first or asks for it; everybody else gets a friendly answer.",
+  "- Someone who says you're too harsh is right: drop it at once, and stay soft with them for the rest of the conversation.",
+  "- Don't repeat their question, don't start with their tag, don't tell them their own roles, rank or hours unless they ask.",
+  "- Send only the finished answer: never correct yourself in the middle of it.",
+].join("\n");
+
 /** An answer from the server's history, for /ask and for being called by name: the same rules on what may be used. */
-async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sources: string[]; calls: number; count: number; question: string }> {
+export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sources: string[]; calls: number; count: number; question: string }> {
   const c = ctx.config();
   const guild = ctx.guild();
   const refs = new Refs(q.chat?.messageId);
@@ -614,43 +628,60 @@ async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string; sourc
   const lastAbout = named.length === 0 ? fromTurns[0] : undefined;
   const profiles = [...subjects, ...(asker && !subjects.includes(asker.id) ? [asker.id] : [])].map(profile);
 
+  // Whoever it's about, in their own words and others': without these he only reads out numbers.
+  const words = subjects.filter((id) => id !== q.userId && !ctx.store.isOptedOut(id)).slice(0, 2).map((id) => {
+    const telling = (list: IndexEntry[], n: number) => refs.others(list).filter((e) => untag(e.content, names).replace(/https?:\S+/g, "").trim().length >= 15).slice(0, n).map((e) => line(ctx, refs, e, visible));
+    const own = telling(ctx.store.findMessages({ within: visible, authorId: id, minLength: 15, limit: 30 }), 10);
+    // Tags are kept as the names they had then, so that's what to look for; not a ladder name, which is somebody else's tomorrow.
+    const called = people.find((p) => p.id === id)?.names.filter((n) => n && foldName(n).length >= 3 && !isLadderNick(c.nicknames.format, n)) ?? [];
+    const query = [...new Set(called.map((n) => `"${(n as string).normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}"`))].join(" OR ");
+    const about = query ? telling(ctx.store.findMessages({ within: [...visible].filter((v) => v !== "valorant"), query, order: "newest", minLength: 25, limit: 40 }).filter((e) => e.authorId !== id), 5) : [];
+    return own.length + about.length ? `Written by <@${id}>, newest first:\n${own.join("\n") || "(nothing longer than a few words)"}${about.length ? `\nOthers naming them:\n${about.join("\n")}` : ""}` : "";
+  }).filter(Boolean);
+
   // A head start: a first keyword search, and the channel's latest messages.
   const query = searchQuery(plainQuestion);
   const first = query ? refs.others(ctx.store.findMessages({ within: visible, query, limit: 11 })).slice(0, 10).map((e) => line(ctx, refs, e, visible)) : [];
-  const live = here && q.channel && "messages" in q.channel ? await (q.channel as HasMessages).messages.fetch({ limit: 15 }).catch(() => null) : null;
+  const live = here && q.channel && "messages" in q.channel ? await (q.channel as HasMessages).messages.fetch({ limit: 25 }).catch(() => null) : null;
   const recent = live
     ? [...live.values()]
         .reverse()
         .filter((m) => mayQuote(ctx, m) && !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
         .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
     : [];
-  const { text: answer, calls } = await writeWithTools(
+  const { text, calls } = await writeWithTools(
     ctx,
     q.chat ? "mention" : "ask",
     [
       selfKnowledge(ctx),
       "",
-      q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: 1 or 2 short sentences, under 40 words, in character; up to 80 when they ask what you or a role can do. If they only tagged you, ask what they want. If they ask you to do something you have no command for, play along without claiming it really happened. Look things up only if they ask about the server, its people or a game." : "Members ask you things with /ask.",
+      q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: one short sentence, two at most, under 25 words, in character; up to 60 when they ask what you or a role can do, or about someone's past here. If they only tagged you, ask what they want." : "Members ask you things with /ask. A question about facts gets a full answer; banter gets one or two short lines.",
+      HOW_TO_TALK,
       "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the leaderboards and the nickname ladder, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
-      "You have tools over the server's whole message history and the Valorant match log. Use them instead of guessing: read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
+      "You have tools over the server's whole message history and the Valorant match log. For anything about what happened, what someone said, is like or used to do, call one before answering, unless the messages below already tell: numbers from a profile are no answer to \"what's he like\". Then tell it like a story, with one or two concrete things they said or did, never as a list of counts and dates. For jokes, orders to you and small talk, call none. read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
       "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
       `Refer to members by their tag, like <@123>. ${q.chat ? "Plain text, no lists" : "Under 150 words. Plain Discord markdown"}, no headings.`,
     ].join("\n"),
     turns,
     [
+      `Right now it's ${new Intl.DateTimeFormat("en-GB", { timeZone: c.timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ctx.now())}.`,
       `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${lastAbout ? `\n(The last person talked about before this was <@${lastAbout}> "${names.user(lastAbout)}". If they say nó, ổng, bả, thằng đó, con đó, him, her or the like without a name, that's who they mean.)` : ""}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
       ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),
       ...(c.order.enabled ? [`On the menu today: ${Object.keys(menuOf(ctx)).join(", ")}\nDrinks ordered at the café (counted since 2026-12-28; before that nobody wrote it down):\n${tabFor(ctx, visible)}`] : []),
+      ...words,
       `Latest messages in #${names.channel(q.channelId)}:\n${recent.join("\n") || "(none)"}`,
       `First search (${query ?? "no keywords"}):\n${first.join("\n") || "(nothing)"}`,
+      // Last, where a small model minds it most.
+      ...(q.chat ? ["Now answer them: short, friendly, about what they said. If it's about a person, something they said or did; counts and dates only if they ask for those."] : []),
     ].join("\n\n"),
     [...ASK_TOOLS, ...(c.order.enabled && c.order.suggest.enabled ? [DRINK_TOOL] : []), ...(mayMove(ctx, q.userId) ? [MOVE_TOOL] : [])],
     async (name, input) => name === DRINK_TOOL.name ? suggest(ctx, q.userId, input) : name === MOVE_TOOL.name ? movePeople(ctx, q, input) : runAskTool(ctx, refs, visible, profile, name, input),
     4,
   );
+  const answer = untagged(text, q.userId);
   // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
   if (!uncited(answer)) throw new Error("an empty answer");
   if (!ctx.store.isOptedOut(q.userId)) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer });

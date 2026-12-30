@@ -111,14 +111,14 @@ export const MOVE_TOOL: Anthropic.Tool = {
   },
 };
 
-/** Offered when the menu takes ideas (features/drinks.ts). */
+/** Offered when the menu takes ideas (features/drinks.ts): drinks and dishes alike. */
 export const DRINK_TOOL: Anthropic.Tool = {
   name: "suggest_drink",
-  description: "Put a new drink for the café's menu up for a decision, for the person asking. Only when they ask in this very message to have one added; ordering a drink isn't that. Not for anything vulgar, insulting, about a real person, or that isn't a drink: tell them no yourself.",
+  description: "Put a new drink or dish for the café's menu up for a decision, for the person asking (cơm tấm, bún bò, nước mía: food is as welcome as drinks, and so are silly mixes like nước ép cơm tấm). Only when they ask in this very message to have one added; ordering isn't that. Not for anything vulgar, insulting, about a real person, or that nobody could eat or drink: tell them no yourself.",
   strict: true,
   input_schema: {
     type: "object",
-    properties: { name: text("The drink's name as they said it, 2-30 characters, without emoji"), emoji: text("One fitting emoji") },
+    properties: { name: text("Its name as they said it, 2-30 characters, without emoji"), emoji: text("One fitting emoji") },
     required: ["name", "emoji"],
     additionalProperties: false,
   },

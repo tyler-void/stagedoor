@@ -139,8 +139,10 @@ test("achievements: each one's bar", () => {
 });
 
 test("search queries: words quoted and ORed, stopwords and punctuation dropped, Vietnamese kept", () => {
-  expect(searchQuery("When is movie night?")).toBe('"movie" OR "night"');
-  expect(searchQuery("Ai là người chơi Jett hay nhất?")).toBe('"người" OR "chơi" OR "jett" OR "hay" OR "nhất"');
+  expect(searchQuery("When is movie night?")).toBe('"movie night" OR "movie" OR "night"');
+  expect(searchQuery("Ai là người chơi Jett hay nhất?")).toBe('"người chơi" OR "chơi jett" OR "jett hay" OR "hay nhất" OR "người" OR "chơi" OR "jett" OR "hay" OR "nhất"');
+  expect(searchQuery("chú ơi nó với tui đấm nhau không")).toBe('"đấm nhau" OR "đấm" OR "nhau"'); // what's said in every message finds nothing
+  expect(searchQuery("chú ơi đi đâu đó")).toBe('"đâu"');
   expect(searchQuery('" OR 1=1 --')).toBe('"or"');
   expect(searchQuery("?!")).toBeNull();
 });

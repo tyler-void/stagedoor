@@ -70,6 +70,7 @@ test("a role from the settings may decide too; no means no, and it can be asked 
   clock += 48 * 3_600_000;
   expect(names(k)).toEqual(["🍵 Trà"]);
   expect(await suggest(k.ctx, "ann", { name: "Mắm tôm", emoji: "🦐" })).toContain("Put up");
+  expect(await suggest(k.ctx, "ben", { name: "Cơm tấm", emoji: "?" })).toContain("🍽️ Cơm tấm"); // food too
 });
 
 test("refused: twice at once, on the menu already, links and tags, too long, or switched off", async () => {
