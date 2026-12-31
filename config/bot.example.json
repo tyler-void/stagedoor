@@ -194,6 +194,37 @@
     "enabled": true,
     "channelId": null
   },
+  "hours": {
+    "enabled": false,
+    "channelId": "100000000000000014",
+    "open": 7,
+    "close": 22,
+    "opening": [
+      "☀️ 7 giờ rồi, tao mở cổng đây. Đứa nào thức trắng thì đi ngủ, đứa nào mới dậy thì vô.",
+      "☕ Sáng rồi tụi bây. Quán mở cửa, cà phê đang nhỏ giọt, deadline cũng vậy.",
+      "🛵 Mở cửa! Xe để ngay hàng, đừng bắt tao dắt từ sáng sớm.",
+      "🐔 Gà gáy xong lâu rồi mà quán chưa có ma nào. Good morning, ai vô trước tao để dành chỗ đẹp.",
+      "🌤️ Quán mở. Hôm nay cũng như hôm qua, chỉ khác là tụi bây già thêm một ngày.",
+      "📻 Đài báo hôm nay trời đẹp. Tao báo hôm nay quán mở. Tin đài hay tin tao thì tùy."
+    ],
+    "closing": [
+      "🌙 22 giờ rồi. Nào tụi mày về hết thì tao đóng quán.",
+      "🔑 Tao cầm chìa khóa sẵn rồi đó. Nào tụi mày về hết thì tao đóng quán, không gấp.",
+      "🪑 Còn {n} đứa. Tao úp ghế trước, nào tụi mày về hết thì tao đóng quán.",
+      "🌙 Tới giờ đóng cửa, mà còn {n} đứa ngồi. Thôi ngồi đi, về hết thì tao khóa cổng.",
+      "💡 Tao tắt bớt đèn nha. Chừng nào tụi mày về hết thì tao đóng quán."
+    ],
+    "closed": [
+      "🔒 Về hết rồi, tao đóng quán.",
+      "🔒 Khóa cổng. Ngủ ngon tụi bây.",
+      "🌙 Đứa cuối cùng cũng về. Tao đóng quán, mai gặp."
+    ],
+    "book": "📒 **Sổ ngày {date}**: {customers} khách · {orders} món · ngồi tổng cộng {time}",
+    "row": "{user} · 🎙️ {time} · {items}",
+    "more": "với {n} khách nữa",
+    "nothing": "không gọi gì hết",
+    "nobody": "📒 Nay không có khách nào. Tao ngồi coi xe của chính tao."
+  },
   "wrapped": {
     "enabled": true,
     "channelId": "100000000000000021",
