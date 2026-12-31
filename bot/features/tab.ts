@@ -6,7 +6,7 @@
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
-import { fill, pick, usualOf } from "../logic.ts";
+import { fill, foldName, pick, usualOf } from "../logic.ts";
 import { t } from "../words.ts";
 import { clockIn } from "./beans.ts";
 import { menuOf } from "./drinks.ts";
@@ -50,6 +50,20 @@ function menuButtons(ctx: Ctx, usual: string | null): ActionRowBuilder<ButtonBui
     new ButtonBuilder().setCustomId("tab:quiet").setLabel(nag.quiet.slice(0, 80)).setStyle(ButtonStyle.Danger),
   ];
   return Array.from({ length: Math.ceil(buttons.length / 5) }, (_, r) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(r * 5, r * 5 + 5)));
+}
+
+/** What someone usually orders, counted only from orders that everyone who reads `hereId` could see. */
+export async function usualFor(ctx: Ctx, userId: string, hereId: string): Promise<string | null> {
+  const visible = await loadVisible(ctx, hereId);
+  return usualOf(ctx.store.ordersSince(ctx.now().getTime() - USUAL_MS).filter((o) => visible.has(o.channelId)), userId, Object.keys(menuOf(ctx)));
+}
+
+/** What on the menu someone means: its name with or without accents and emoji, or the only one that contains it. */
+export function onMenu(menu: string[], said: string): string[] {
+  const want = foldName(said);
+  if (!want) return [];
+  const exact = menu.filter((d) => foldName(d) === want);
+  return exact.length ? exact : menu.filter((d) => ` ${foldName(d)} `.includes(` ${want} `) || ` ${want} `.includes(` ${foldName(d)} `));
 }
 
 /** A word with someone who sat down a moment ago, if they still sit there without a drink. */
