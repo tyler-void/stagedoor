@@ -83,7 +83,7 @@ async function tick(ctx: Ctx): Promise<void> {
   const night = dayKey(new Date(at - c.open * HOUR), config.timeZone); // the small hours belong to the evening before
   const evening = hour >= c.close || hour < c.open;
   // Switched on in the middle of a day or a night: that one's over, or goes on, without a word.
-  const s: State = read(ctx) ?? { opened: today, called: evening ? night : "", closing: false, emptySince: null, since: at, minutes: {} };
+  const s: State = read(ctx) ?? { opened: hour < c.open ? "" : today, called: evening ? night : "", closing: false, emptySince: null, since: at, minutes: {} };
   const keep = () => ctx.store.set(KEPT, JSON.stringify(s));
 
   const rooms = await openRooms(ctx, c.channelId);
