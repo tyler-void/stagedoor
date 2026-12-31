@@ -43,27 +43,27 @@ function late(ctx: Ctx, at: number): number {
 /** 08:00 of the morning a night ends on. */
 const morningAfter = (ctx: Ctx, at: number) => at + (14 * 60 - late(ctx, at)) * 60_000;
 
-/** The rooms that count: those every reader of Wrapped sees, without the AFK room, the lobby and ignored ones. */
-async function openRooms(ctx: Ctx): Promise<Set<string>> {
+/** The rooms that count: those every reader of `hereId` sees, without the AFK room, the lobby and ignored ones. */
+export async function openRooms(ctx: Ctx, hereId: string): Promise<Set<string>> {
   const c = ctx.config();
   // Read before anything is waited for, if it can be: a room that empties may be deleted at once.
-  let open = roomsFrom(ctx.guild(), c.wrapped.channelId);
+  let open = roomsFrom(ctx.guild(), hereId);
   if (open.length === 0) {
     if (!(await loadMembers(ctx))) return new Set();
-    open = roomsFrom(ctx.guild(), c.wrapped.channelId);
+    open = roomsFrom(ctx.guild(), hereId);
   }
   const aside = new Set([ctx.guild().afkChannelId, c.voiceRooms.lobbyChannelId, ...c.voice.ignoreChannels]);
   return new Set(open.map((r) => r.id).filter((id) => !aside.has(id)));
 }
 const isBot = (ctx: Ctx, id: string) => Boolean(ctx.guild().members.cache.get(id)?.user.bot);
 /** Who sits where right now, bots left out. */
-const seats = (ctx: Ctx) => [...ctx.guild().voiceStates.cache.values()].flatMap((s) => (s.channelId && !isBot(ctx, s.id) ? [{ id: s.id, channelId: s.channelId }] : []));
+export const seats = (ctx: Ctx) => [...ctx.guild().voiceStates.cache.values()].flatMap((s) => (s.channelId && !isBot(ctx, s.id) ? [{ id: s.id, channelId: s.channelId }] : []));
 
 /** Someone left `roomId`. `seated`: everyone in voice right after that, bots left out; they too, if they only moved. */
 export async function leftRoom(ctx: Ctx, userId: string, roomId: string, seated: { id: string; channelId: string }[]): Promise<void> {
   const c = ctx.config();
   const at = ctx.now().getTime();
-  const rooms = await openRooms(ctx);
+  const rooms = await openRooms(ctx, ctx.config().wrapped.channelId);
   if (!rooms.has(roomId) || seated.some((s) => rooms.has(s.channelId))) return;
 
   const kept = keptOf(ctx);
@@ -83,7 +83,7 @@ async function company(ctx: Ctx): Promise<void> {
   const night = nightOf(ctx, at);
   const noted = keptOf(ctx)[night];
   if (!on(ctx) || !noted || at >= morningAfter(ctx, noted.at)) return;
-  const rooms = await openRooms(ctx);
+  const rooms = await openRooms(ctx, ctx.config().wrapped.channelId);
   const taken = seats(ctx).map((s) => s.channelId).filter((id) => rooms.has(id));
   if (new Set(taken).size === taken.length) return;
   const { [night]: _, ...rest } = keptOf(ctx);
