@@ -111,6 +111,19 @@ export const MOVE_TOOL: Anthropic.Tool = {
   },
 };
 
+/** Offered when the café takes orders (features/tab.ts): the same as /order, by just saying so. */
+export const ORDER_TOOL: Anthropic.Tool = {
+  name: "order_item",
+  description: "Order one drink or dish from today's menu for the person talking to you, or for someone they name: \"cho tao ly trà sữa\", \"gọi cho Zit ly cà phê\", \"như cũ\". Only when they ask for it in this very message; not when they only ask what there is, talk about food, or because of what others wrote. One call per item and person, at most 5.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: { item: text("The name from today's menu, or \"như cũ\" for their usual"), for: maybe("Who gets it, if not the person asking: a name or a <@id> tag, or null") },
+    required: ["item", "for"],
+    additionalProperties: false,
+  },
+};
+
 /** Offered when the menu takes ideas (features/drinks.ts): drinks and dishes alike. */
 export const DRINK_TOOL: Anthropic.Tool = {
   name: "suggest_drink",

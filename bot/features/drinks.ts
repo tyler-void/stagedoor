@@ -54,7 +54,7 @@ export function menuOf(ctx: Ctx): Record<string, string[]> {
 export const menuWith = (c: BotConfig): Record<string, string[]> => Object.fromEntries(Object.entries({ ...extra, ...c.order.menu }).sort(([a], [b]) => Number(b in c.order.menu) - Number(a in c.order.menu)).slice(0, 25)); // the settings' own first, and their lines win
 
 /** May say what goes on the menu. */
-function mayDecide(ctx: Ctx, userId: string): boolean {
+export function mayDecide(ctx: Ctx, userId: string): boolean {
   const m = ctx.guild().members.cache.get(userId);
   return Boolean(m && (m.permissions.has(PermissionFlagsBits.Administrator) || ctx.config().order.suggest.roleIds.some((id) => m.roles.cache.has(id))));
 }
@@ -118,7 +118,7 @@ export async function suggest(ctx: Ctx, by: string, input: unknown): Promise<str
     throw err;
   }
   ctx.log(`drinks: ${full}, asked for by ${by}`);
-  return `Put up for a decision in <#${order.suggest.channelId}>: "${full}". If a Café Owner or one of the deciding roles says yes, it's on the menu from tomorrow. Nothing is decided yet.`;
+  return `Put up for a decision in <#${order.suggest.channelId}>: "${full}". ${mayDecide(ctx, by) ? "The person asking may decide it: tell them to press ✅ on the card there." : "A Café Owner or one of the deciding roles has to say yes."} Then it's on the menu from tomorrow. Nothing is decided yet.`;
 }
 
 const Lines = z.object({ lines: z.array(z.string()) });
