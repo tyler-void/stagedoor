@@ -148,6 +148,7 @@ test("away over closing time: that day's book comes when he's back, under its ow
   expect(c.said).toEqual([["03 09:00", "02/01: 1/1/50m\n<@ann> 50m Tea"]]);
   c.config.hours.enabled = false;
   await c.run(at(3, "10:00"), at(3, "10:30"));
+  await c.run(at(3, "21:59"), at(4, "07:01")); // off means off
   expect(c.said).toHaveLength(1);
   c.config.hours.enabled = true;
   c.sit("ann", null);
