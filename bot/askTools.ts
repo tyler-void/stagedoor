@@ -54,8 +54,8 @@ export function line(ctx: Ctx, refs: Refs, e: IndexEntry, visible: ReadonlySet<s
   return `[${refs.add(e)}] ${dayKey(new Date(e.at), ctx.config().timeZone)} #${names.channel(e.channelId)} · ${author}: ${untag(e.content, names).replace(/\s+/g, " ").slice(0, 300)}`;
 }
 
-/** A member from a tag, an ID, or any of their names (accents and case ignored). */
-export function findMember(ctx: Ctx, who: string): GuildMember {
+/** A member from a tag, an ID, or any of their names (accents and case ignored), or from a part of one; with `words`, only from whole words of it. */
+export function findMember(ctx: Ctx, who: string, words = false): GuildMember {
   const members = ctx.guild().members.cache.filter((m) => !m.user.bot);
   const id = who.match(/^<@!?(\d+)>$/)?.[1] ?? (/^\d{15,25}$/.test(who) ? who : null);
   if (id) {
@@ -66,7 +66,7 @@ export function findMember(ctx: Ctx, who: string): GuildMember {
   if (!want) throw new Error(`nobody by the name "${who}"`);
   const namesOfMember = (m: GuildMember) => [m.displayName, m.nickname, m.user.globalName, m.user.username].filter(Boolean).map((n) => foldName(n as string)).filter(Boolean); // a name of symbols alone folds to nothing
   const exact = members.filter((m) => namesOfMember(m).includes(want));
-  const partial = exact.size ? exact : members.filter((m) => namesOfMember(m).some((n) => want.length >= 3 && (n.includes(want) || want.includes(n))));
+  const partial = exact.size ? exact : members.filter((m) => namesOfMember(m).some((n) => want.length >= 3 && (words ? ` ${n} `.includes(` ${want} `) : n.includes(want) || want.includes(n))));
   if (partial.size === 1) return partial.first() as GuildMember;
   if (partial.size > 1) throw new Error(`"${who}" could be ${partial.map((m) => m.displayName).slice(0, 6).join(", ")}: say which`);
   throw new Error(`No member called "${who}". Use a name from the profiles or the messages you've seen.`);
