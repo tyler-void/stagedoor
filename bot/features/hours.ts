@@ -43,11 +43,11 @@ function read(ctx: Ctx): State | null {
   }
 }
 
-/** The book of the day `day`, or the line for one without anybody. */
-async function book(ctx: Ctx, s: State, day: string): Promise<string> {
+/** The book of the day `day`, with orders up to `until`, or the line for one without anybody. */
+async function book(ctx: Ctx, s: State, day: string, until: number): Promise<string> {
   const c = ctx.config().hours;
   const visible = await loadVisible(ctx, c.channelId);
-  const orders = ctx.store.ordersSince(s.since).filter((o) => visible.has(o.channelId));
+  const orders = ctx.store.ordersSince(s.since).filter((o) => o.at < until && visible.has(o.channelId));
   const had = new Map<string, Map<string, number>>();
   for (const o of orders) {
     const mine = had.get(o.for) ?? new Map<string, number>();
@@ -99,12 +99,13 @@ async function tick(ctx: Ctx): Promise<void> {
   const rooms = await openRooms(ctx, c.channelId); // none may be left: the bot's own rooms go when they empty
   const sitting = [...new Set(seats(ctx).filter((v) => rooms.has(v.channelId)).map((v) => v.id))];
   const said: string[] = [];
-  const anew = () => Object.assign(s, { closing: false, since: at, minutes: {} });
+  const anew = (since: number) => Object.assign(s, { closing: false, since, minutes: {} });
   // A day that never got closed: somebody stayed till morning, or he was away. One long past is dropped.
   const before = nightOf(s.last);
-  if (before !== night && (s.closing || s.called !== before)) {
-    if (at - s.last < STALE_MS) said.push([s.closing ? pick(c.closed) : "", await book(ctx, s, before)].filter(Boolean).join("\n"));
-    anew();
+  if (before !== night && at - s.last >= STALE_MS) anew(at);
+  else if (before !== night && (s.closing || s.called !== before)) {
+    said.push([s.closing ? pick(c.closed) : "", await book(ctx, s, before, s.last)].filter(Boolean).join("\n"));
+    anew(s.last); // what was ordered since then is the new day's
   }
   s.last = at;
   for (const id of sitting) s.minutes[id] = (s.minutes[id] ?? 0) + 1;
@@ -119,8 +120,8 @@ async function tick(ctx: Ctx): Promise<void> {
   const opens = hour === c.open && s.opened !== today;
   // The last one out closes the day.
   if (s.closing && s.emptySince !== null && at - s.emptySince >= EMPTY_MS) {
-    said.push([pick(c.closed), await book(ctx, s, s.called)].filter(Boolean).join("\n"));
-    anew();
+    said.push([pick(c.closed), await book(ctx, s, s.called, at)].filter(Boolean).join("\n"));
+    anew(at);
   }
   if (opens) {
     s.opened = today;

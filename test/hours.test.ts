@@ -123,6 +123,7 @@ test("yesterday's orders aren't in today's book; switched on at night, he says n
   c.order("ben", "Tea", at(3, "12:00"));
   await c.run(at(3, "22:00"), at(3, "22:01"));
   expect(c.said.at(-1)![1]).toContain("Tea");
+  await c.run(at(4, "08:00"), at(4, "08:01"));
   c.order("ann", "Rice", at(4, "12:00"));
   await c.run(at(4, "22:00"), at(4, "22:01"));
   expect(c.said.at(-1)![1]).toBe("closed\n04/01: 1/1/0m\n<@ann> 0m Rice");
@@ -191,4 +192,43 @@ test("a treat is in the book of who it was for; a row that doesn't fit is counte
   treat.store.addOrder({ at: at(2, "21:01"), by: "ben", for: "ann", drink: "Cake", channelId: "1" });
   await treat.run(at(2, "22:00"), at(2, "22:01"));
   expect(treat.said[0]![1]).toEndWith("<@ann> 0m Cake");
+});
+
+test("orders made while he was switched off: never in the book of a day long closed, nor in yesterday's", async () => {
+  const c = cafe();
+  await c.run(at(2, "21:00"), at(2, "23:00")); // closed at ten
+  for (let day = 3; day < 16; day++) c.order("ann", "Tea", at(day, "12:00"));
+  await c.run(at(16, "12:00"), at(16, "12:01"));
+  await c.run(at(16, "22:00"), at(16, "22:01"));
+  expect(c.said.at(-1)![1]).toBe("closed\nnobody");
+  const d = cafe();
+  d.sit("ann", "9");
+  await d.run(at(2, "21:00"), at(2, "21:50"));
+  d.sit("ann", null);
+  d.order("ben", "Rice", at(3, "12:00"));
+  await d.run(at(3, "21:00"), at(3, "22:01"));
+  expect(d.said.map((s) => s[1])).toEqual(["02/01: 1/0/50m\n<@ann> 50m nothing", "closed\n03/01: 1/1/0m\n<@ben> 0m Rice"]);
+});
+
+test("away for just under a day: the book still comes; for a day: it doesn't", async () => {
+  for (const [back, books] of [["21:28", 1], ["21:29", 0]] as const) {
+    const c = cafe();
+    c.sit("ann", "9");
+    await c.run(at(2, "21:00"), at(2, "21:30")); // the last look: 21:29
+    c.sit("ann", null);
+    await c.run(at(3, back), at(3, back) + MINUTE);
+    expect(c.said).toHaveLength(books);
+  }
+});
+
+test("the last one leaves just before ten: closed at ten, not five minutes later; what an older version kept is dropped", async () => {
+  const c = cafe();
+  c.sit("ann", "9");
+  await c.run(at(2, "21:00"), at(2, "21:59"));
+  c.sit("ann", null);
+  await c.run(at(2, "21:59"), at(2, "22:01"));
+  expect(c.said[0]![0]).toBe("02 22:00");
+  c.store.set("hours", JSON.stringify({ opened: "", called: "", closing: true, emptySince: 0, since: 0, minutes: { ben: 5 } }));
+  await c.run(at(3, "12:00"), at(3, "12:05"));
+  expect(c.said).toHaveLength(1);
 });
