@@ -46,7 +46,7 @@ test("a day: opens at seven, calls time at ten while people sit, and closes with
   expect(c.said.slice(2)).toEqual([["03 07:00", "open"]]);
 });
 
-test("nobody at ten: the book at once; who comes afterwards is the next day's", async () => {
+test("nobody at ten: the book at once; who comes back afterwards gets a second closing, without being called on", async () => {
   const c = cafe();
   await c.run(at(2, "12:00"), at(2, "22:00"));
   await c.run(at(2, "22:00"), at(2, "22:30"));
@@ -55,7 +55,7 @@ test("nobody at ten: the book at once; who comes afterwards is the next day's", 
   await c.run(at(3, "00:00"), at(3, "01:00"));
   c.sit("ann", null);
   await c.run(at(3, "01:00"), at(3, "22:01"));
-  expect(c.said.slice(1)).toEqual([["03 07:00", "open"], ["03 22:00", "closed\n03/01: 1/0/1h 0m\n<@ann> 1h 0m nothing"]]);
+  expect(c.said.slice(1)).toEqual([["03 01:05", "closed\n02/01: 1/0/1h 0m\n<@ann> 1h 0m nothing"], ["03 07:00", "open"], ["03 22:00", "closed\nnobody"]]);
 });
 
 test("who stays till morning is in yesterday's book, which comes before he opens", async () => {
@@ -113,13 +113,13 @@ test("off by default; its settings are checked", () => {
   for (const bad of [null, { enabled: true }, { ...ok, open: 24 }, { ...ok, open: 22, close: 7 }, { ...ok, closing: [] }, { ...ok, row: "" }]) expect(read(bad)).toThrow("hours");
 });
 
-test("yesterday's orders aren't in today's book; switched on at night, he says nothing until morning", async () => {
+test("yesterday's orders aren't in today's book; switched on at night, he closes behind who sits there", async () => {
   const c = cafe();
   c.sit("ann", "9");
   await c.run(at(3, "01:00"), at(3, "02:00"));
   c.sit("ann", null);
   await c.run(at(3, "02:00"), at(3, "07:01"));
-  expect(c.said).toEqual([["03 07:00", "open"]]);
+  expect(c.said).toEqual([["03 02:05", "closed\n02/01: 1/0/1h 0m\n<@ann> 1h 0m nothing"], ["03 07:00", "open"]]);
   c.order("ben", "Tea", at(3, "12:00"));
   await c.run(at(3, "22:00"), at(3, "22:01"));
   expect(c.said.at(-1)![1]).toContain("Tea");
@@ -231,4 +231,29 @@ test("the last one leaves just before ten: closed at ten, not five minutes later
   c.store.set("hours", JSON.stringify({ opened: "", called: "", closing: true, emptySince: 0, since: 0, minutes: { ben: 5 } }));
   await c.run(at(3, "12:00"), at(3, "12:05"));
   expect(c.said).toHaveLength(1);
+});
+
+test("a look around the door after closing is no second closing, and goes to the next day; three rounds are three closings", async () => {
+  const c = cafe();
+  await c.run(at(2, "21:59"), at(2, "22:01"));
+  c.sit("ann", "9");
+  await c.run(at(2, "23:00"), at(2, "23:09"));
+  c.sit("ann", null);
+  await c.run(at(2, "23:09"), at(2, "23:40"));
+  expect(c.said).toHaveLength(1);
+  for (const hour of [0, 2]) {
+    c.sit("ben", "9");
+    await c.run(at(3, `0${hour}:00`), at(3, `0${hour}:30`));
+    c.sit("ben", null);
+    await c.run(at(3, `0${hour}:30`), at(3, `0${hour + 1}:30`));
+  }
+  expect(c.said.slice(1)).toEqual([["03 00:35", "closed\n02/01: 2/0/39m\n<@ben> 30m nothing\n<@ann> 9m nothing"], ["03 02:35", "closed\n02/01: 1/0/30m\n<@ben> 30m nothing"]]);
+});
+
+test("back after closing and there till morning: the second book comes before he opens", async () => {
+  const c = cafe();
+  await c.run(at(2, "21:59"), at(2, "22:01"));
+  c.sit("ann", "9");
+  await c.run(at(3, "05:00"), at(3, "07:02"));
+  expect(c.said.slice(1).map(([t, m]) => [t, m.split("\n").slice(0, 2).join("|")])).toEqual([["03 07:00", "closed|02/01: 1/0/2h 0m"], ["03 07:00", "open"]]);
 });
