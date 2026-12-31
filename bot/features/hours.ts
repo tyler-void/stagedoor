@@ -17,6 +17,8 @@ const EMPTY_MS = 5 * 60_000;
 const ROWS = 15;
 const ITEMS = 6;
 const LONGEST = 1600;
+/** Back after he closed, people keep him up again once they've sat this many minutes, all together; less is a look around the door. */
+const AGAIN = 10;
 /** A day he couldn't close is closed late, but not this late: then nobody cares any more. */
 const STALE_MS = 24 * HOUR;
 
@@ -91,7 +93,7 @@ async function tick(ctx: Ctx): Promise<void> {
   const nightOf = (ms: number) => dayKey(new Date(ms - c.open * HOUR), config.timeZone); // the small hours belong to the evening before
   const night = nightOf(at);
   const evening = hour >= c.close || hour < c.open;
-  // Switched on in the middle of a day or a night: that one's over, or goes on, without a word.
+  // Switched on in the middle of a day or a night: he says nothing about when it began.
   const s: State = read(ctx) ?? { opened: hour < c.open ? "" : today, called: evening ? night : "", closing: false, emptySince: null, since: at, minutes: {}, last: at };
   const keep = () => ctx.store.set(KEPT, JSON.stringify(s));
 
@@ -117,6 +119,8 @@ async function tick(ctx: Ctx): Promise<void> {
     if (sitting.length && hour === c.close) said.push(fill(pick(c.closing) ?? "", { n: String(sitting.length) }));
     else if (!sitting.length) s.emptySince = at - EMPTY_MS; // nobody there to wait for
   }
+  // Closed already, or switched on in the middle of a night, and people sit all the same: he closes behind them too, with a book of its own.
+  else if (evening && !s.closing && sitting.length && Object.values(s.minutes).reduce((sum, n) => sum + n, 0) >= AGAIN) s.closing = true;
   const opens = hour === c.open && s.opened !== today;
   // The last one out closes the day.
   if (s.closing && s.emptySince !== null && at - s.emptySince >= EMPTY_MS) {
