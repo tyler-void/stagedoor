@@ -665,7 +665,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
       q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: one short sentence, two at most, under 25 words, in character; up to 60 when they ask what you or a role can do, or about someone's past here. If they only tagged you, ask what they want." : "Members ask you things with /ask. A question about facts gets a full answer; banter gets one or two short lines.",
       HOW_TO_TALK,
       "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the leaderboards and the nickname ladder, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
-      "You have tools over the server's whole message history and the Valorant match log. For anything about what happened, what someone said, is like or used to do, call one before answering, unless the messages below already tell: numbers from a profile are no answer to \"what's he like\". Then tell it like a story, with one or two concrete things they said or did, never as a list of counts and dates. For jokes, orders to you and small talk, call none. read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
+      "You have tools over the server's whole message history and the Valorant match log. For anything about what happened, what someone said, is like or used to do, call one before answering, unless the messages below already tell: numbers from a profile are no answer to \"what's he like\". Then tell it like a story, with one or two concrete things they said or did, never as a list of counts and dates. For jokes and small talk, call none; for something from the menu, order_item, and never say you ordered without it. read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
       "Cite messages by their number, like [12], only numbers you were shown for this question. Never invent who said or did what. If you looked and found nothing, say what you searched.",
       `Refer to members by their tag, like <@123>. ${q.chat ? "Plain text, no lists" : "Under 150 words. Plain Discord markdown"}, no headings.`,
@@ -706,7 +706,7 @@ async function orderFor(ctx: Ctx, q: Question, input: unknown): Promise<string> 
   const { item = "", for: who = null } = (input ?? {}) as { item?: string; for?: string | null };
   q.served ??= { lines: [], treated: [] };
   if (q.served.lines.length >= 5) return "Refused: that's enough for one message.";
-  const forId = who ? findMember(ctx, who).id : q.userId;
+  const forId = who ? findMember(ctx, who, true).id : q.userId;
   const menu = Object.keys(menuOf(ctx));
   const usual = foldName(item) === "nhu cu" ? await usualFor(ctx, forId, q.channelId) : null;
   if (foldName(item) === "nhu cu" && !usual) return "Not ordered: they have no usual yet. Ask what they'd like.";
@@ -764,7 +764,7 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
   } catch (err) {
     ctx.log(`mention: ${(err as Error).message}`);
     // What was ordered before it went wrong stands, so that's still said.
-    await (served.lines.length ? m.reply({ content: `${menuSays().trim()}${note}`.slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => {}) : asleep());
+    await (served.lines.length ? m.reply({ content: `${menuSays().trim()}${note}`.slice(0, 2000), allowedMentions: { parse: [] } }).catch((err) => ctx.log(`mention: ordered, but it couldn't be said: ${(err as Error).message}`)) : asleep());
   } finally {
     clearInterval(still);
   }

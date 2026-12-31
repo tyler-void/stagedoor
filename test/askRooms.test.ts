@@ -690,6 +690,13 @@ test("ordering by saying it: for oneself, for a friend, the usual; the menu's li
   expect(heard[2]).toContain("isn't on today's menu");
   expect(heard[3]).toContain("no usual yet");
   expect(heard[4]).toContain("No member called");
+  orders(["trà sữa", "anniversary"]); // half of a name isn't ann
+  await chat(s, `<@${BOT}> trà sữa cho anniversary`);
+  expect([heard[0], tab().length]).toEqual([expect.stringContaining("No member called"), 2]);
+  for (let n = 0; n < 3; n++) s.store.addOrder({ at: Date.now() - 5000 - n, by: "ann", for: "ann", drink: "🧋 Trà sữa", channelId: "3" });
+  orders(["như cũ", null]); // ordered in the staff room: not for everybody's eyes
+  await chat(s, `<@${BOT}> như cũ`, { author: "ann" });
+  expect(heard[0]).toContain("no usual yet");
   for (let n = 0; n < 3; n++) s.store.addOrder({ at: Date.now() - 1000 - n, by: "ben", for: "ben", drink: "☕ Cà phê sữa đá", channelId: "1" });
   orders(["Như cũ", null], ...Array.from({ length: 5 }, () => ["trà sữa", null] as [string, null]));
   await chat(s, `<@${BOT}> như cũ`);
