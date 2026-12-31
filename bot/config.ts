@@ -49,13 +49,13 @@ export interface BotConfig {
   /** Badges for voice and chat habits, announced when earned; /achievements lists them. */
   achievements: { enabled: boolean; channelId: string | null };
   /** The week in review, posted once a week (weekday 0 = Sunday), with a few lines from the AI if it's on. */
+  wrapped: { enabled: boolean; channelId: string; weekday: number; hour: number };
   /**
    * Opening hours: a line of `opening` at `open`; at `close` one of `closing` if people sit in voice ({n}), and once they've
    * gone one of `closed` with the day's `book` ({date}, {customers}, {orders}, {time}) and a `row` for each customer
    * ({user}, {time}, {items}; `nothing` for who ordered nothing), `more` for the rest ({n}), or `nobody`.
    */
   hours: { enabled: boolean; channelId: string; open: number; close: number; opening: string[]; closing: string[]; closed: string[]; book: string; row: string; more: string; nothing: string; nobody: string };
-  wrapped: { enabled: boolean; channelId: string; weekday: number; hour: number };
   /** A question or poll each evening to get people talking: from the AI if it's on, else from `prompts`. */
   evening: { enabled: boolean; channelId: string; hour: number; pollHours: number; /** Members may add answers to a poll; the AI reads each one first, so it needs `ai`. */ ownOptions: boolean; about: string; prompts: string[] };
   /**

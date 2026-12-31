@@ -127,3 +127,67 @@ test("yesterday's orders aren't in today's book; switched on at night, he says n
   await c.run(at(4, "22:00"), at(4, "22:01"));
   expect(c.said.at(-1)![1]).toBe("closed\n04/01: 1/1/0m\n<@ann> 0m Rice");
 });
+
+test("rooms of the bot's own, deleted as they empty: he still closes, and opens again", async () => {
+  const c = cafe();
+  c.guild.channels.cache.delete("7");
+  c.sit("ann", "9");
+  await c.run(at(2, "20:00"), at(2, "23:00"));
+  c.sit("ann", null);
+  c.guild.channels.cache.delete("9");
+  await c.run(at(2, "23:00"), at(3, "07:01"));
+  expect(c.said.map(([t, m]) => [t, m.split("\n")[0]])).toEqual([["02 22:00", "1 still here"], ["02 23:05", "closed"], ["03 07:00", "open"]]);
+});
+
+test("away over closing time: that day's book comes when he's back, under its own date; weeks later it's dropped", async () => {
+  const c = cafe();
+  c.sit("ann", "9");
+  c.order("ann", "Tea", at(2, "21:10"));
+  await c.run(at(2, "21:00"), at(2, "21:50"));
+  await c.run(at(3, "09:00"), at(3, "10:00"));
+  expect(c.said).toEqual([["03 09:00", "02/01: 1/1/50m\n<@ann> 50m Tea"]]);
+  c.config.hours.enabled = false;
+  await c.run(at(3, "10:00"), at(3, "10:30"));
+  expect(c.said).toHaveLength(1);
+  c.config.hours.enabled = true;
+  c.sit("ann", null);
+  await c.run(at(16, "12:00"), at(16, "12:10"));
+  expect(c.said).toHaveLength(1);
+  await c.run(at(16, "22:00"), at(16, "22:01"));
+  expect(c.said[1]![1]).toBe("closed\nnobody");
+});
+
+test("closing time moved while people sit: he waits for them all the same; up again in the small hours he doesn't call time", async () => {
+  const c = cafe();
+  c.sit("ann", "9");
+  await c.run(at(2, "21:59"), at(2, "22:30"));
+  c.config.hours.close = 23;
+  await c.run(at(2, "22:30"), at(2, "23:30"));
+  expect(c.said).toHaveLength(1);
+  const late = cafe();
+  late.sit("ann", "9");
+  await late.run(at(2, "21:00"), at(2, "21:30"));
+  await late.run(at(3, "03:00"), at(3, "03:10"));
+  expect(late.said).toEqual([]);
+  late.sit("ann", null);
+  await late.run(at(3, "03:10"), at(3, "03:20"));
+  expect(late.said[0]![1]).toStartWith("closed\n02/01");
+});
+
+test("a treat is in the book of who it was for; a row that doesn't fit is counted, never cut", async () => {
+  const c = cafe();
+  await c.run(at(2, "21:00"), at(2, "21:01"));
+  c.store.addOrder({ at: at(2, "21:01"), by: "ben", for: "ann", drink: "Cake", channelId: "1" });
+  for (let who = 0; who < 15; who++) for (let d = 0; d < 11; d++) c.order(`2000000000000000${who + 10}`, `🍹 A rather long drink ${d}`, at(2, "21:02"));
+  await c.run(at(2, "22:00"), at(2, "22:01"));
+  const text = c.said[0]![1];
+  const rows = text.split("\n").slice(2);
+  expect(text.length).toBeLessThanOrEqual(2000);
+  expect(rows.at(-1)).toBe(`+${16 - (rows.length - 1)}`);
+  for (const row of rows.slice(0, -1)) expect(row).toMatch(/^<@\d+> 0m .*, …$/);
+  const treat = cafe();
+  await treat.run(at(2, "21:00"), at(2, "21:01"));
+  treat.store.addOrder({ at: at(2, "21:01"), by: "ben", for: "ann", drink: "Cake", channelId: "1" });
+  await treat.run(at(2, "22:00"), at(2, "22:01"));
+  expect(treat.said[0]![1]).toEndWith("<@ann> 0m Cake");
+});

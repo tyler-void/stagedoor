@@ -6,15 +6,19 @@
 
 import type { Ctx, Feature } from "../context.ts";
 import { cut, dayKey, duration, fill, hourIn, pick } from "../logic.ts";
-import { loadVisible } from "../visibility.ts";
+import { loadMembers, loadVisible } from "../visibility.ts";
 import { openRooms, seats } from "./lastOut.ts";
 
 const HOUR = 3_600_000;
 const KEPT = "hours";
 /** The rooms have to stay empty this long before he locks up: a dropped connection isn't going home. */
 const EMPTY_MS = 5 * 60_000;
-/** Customers listed by name in the book. */
+/** Customers listed by name in the book, what's listed of each, and the room a message has for it all. */
 const ROWS = 15;
+const ITEMS = 6;
+const LONGEST = 1600;
+/** A day he couldn't close is closed late, but not this late: then nobody cares any more. */
+const STALE_MS = 24 * HOUR;
 
 interface State {
   /** The day he last opened, and the night (the day it began) he last called time. */
@@ -26,19 +30,21 @@ interface State {
   /** What the running book counts from, and everyone's minutes in it. */
   since: number;
   minutes: Record<string, number>;
+  /** When he last looked around. */
+  last: number;
 }
 
 function read(ctx: Ctx): State | null {
   try {
     const s = JSON.parse(ctx.store.get(KEPT) ?? "null");
-    return s && typeof s.since === "number" && s.minutes && typeof s.minutes === "object" ? s : null;
+    return s && typeof s.since === "number" && typeof s.last === "number" && typeof s.called === "string" && s.minutes && typeof s.minutes === "object" ? s : null;
   } catch {
     return null;
   }
 }
 
-/** The day's book, or the line for a day without anybody. */
-async function book(ctx: Ctx, s: State): Promise<string> {
+/** The book of the day `day`, or the line for one without anybody. */
+async function book(ctx: Ctx, s: State, day: string): Promise<string> {
   const c = ctx.config().hours;
   const visible = await loadVisible(ctx, c.channelId);
   const orders = ctx.store.ordersSince(s.since).filter((o) => visible.has(o.channelId));
@@ -51,18 +57,20 @@ async function book(ctx: Ctx, s: State): Promise<string> {
     .map((id) => ({ id, minutes: s.minutes[id] ?? 0, items: [...(had.get(id) ?? [])] }))
     .sort((a, b) => b.minutes - a.minutes || b.items.length - a.items.length);
   if (customers.length === 0) return c.nobody;
-  const date = s.called.split("-").reverse().slice(0, 2).join("/");
-  const rows = customers.slice(0, ROWS).map((p) =>
+  const date = day.split("-").reverse().slice(0, 2).join("/");
+  const all = customers.slice(0, ROWS).map((p) =>
     fill(c.row, {
       user: `<@${p.id}>`,
       time: p.minutes ? duration(p.minutes * 60) : "0m",
-      items: p.items.length ? p.items.map(([d, n]) => (n > 1 ? `${d} x${n}` : d)).join(", ") : c.nothing,
+      items: p.items.length ? p.items.slice(0, ITEMS).map(([d, n]) => (n > 1 ? `${d} x${n}` : d)).join(", ") + (p.items.length > ITEMS ? ", …" : "") : c.nothing,
     }),
   );
+  // Whole rows only: half a mention is noise.
+  const rows = all.filter((_, n) => all.slice(0, n + 1).join("\n").length <= LONGEST);
   return [
     fill(c.book, { date, customers: String(customers.length), orders: String(orders.length), time: duration(customers.reduce((sum, p) => sum + p.minutes, 0) * 60) }),
     ...rows,
-    customers.length > ROWS ? fill(c.more, { n: String(customers.length - ROWS) }) : "",
+    customers.length > rows.length ? fill(c.more, { n: String(customers.length - rows.length) }) : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -80,30 +88,39 @@ async function tick(ctx: Ctx): Promise<void> {
   const at = now.getTime();
   const hour = hourIn(now, config.timeZone);
   const today = dayKey(now, config.timeZone);
-  const night = dayKey(new Date(at - c.open * HOUR), config.timeZone); // the small hours belong to the evening before
+  const nightOf = (ms: number) => dayKey(new Date(ms - c.open * HOUR), config.timeZone); // the small hours belong to the evening before
+  const night = nightOf(at);
   const evening = hour >= c.close || hour < c.open;
   // Switched on in the middle of a day or a night: that one's over, or goes on, without a word.
-  const s: State = read(ctx) ?? { opened: hour < c.open ? "" : today, called: evening ? night : "", closing: false, emptySince: null, since: at, minutes: {} };
+  const s: State = read(ctx) ?? { opened: hour < c.open ? "" : today, called: evening ? night : "", closing: false, emptySince: null, since: at, minutes: {}, last: at };
   const keep = () => ctx.store.set(KEPT, JSON.stringify(s));
 
-  const rooms = await openRooms(ctx, c.channelId);
-  if (rooms.size === 0) return; // no room to be seen: the member list didn't load, and that isn't an empty café
+  if (!(await loadMembers(ctx))) return; // who sees which room isn't known, and that isn't an empty café
+  const rooms = await openRooms(ctx, c.channelId); // none may be left: the bot's own rooms go when they empty
   const sitting = [...new Set(seats(ctx).filter((v) => rooms.has(v.channelId)).map((v) => v.id))];
+  const said: string[] = [];
+  const anew = () => Object.assign(s, { closing: false, since: at, minutes: {} });
+  // A day that never got closed: somebody stayed till morning, or he was away. One long past is dropped.
+  const before = nightOf(s.last);
+  if (before !== night && (s.closing || s.called !== before)) {
+    if (at - s.last < STALE_MS) said.push([s.closing ? pick(c.closed) : "", await book(ctx, s, before)].filter(Boolean).join("\n"));
+    anew();
+  }
+  s.last = at;
   for (const id of sitting) s.minutes[id] = (s.minutes[id] ?? 0) + 1;
   s.emptySince = sitting.length ? null : (s.emptySince ?? at);
 
-  const said: string[] = [];
   if (evening && s.called !== night) {
     s.called = night;
     s.closing = true;
-    if (sitting.length) said.push(fill(pick(c.closing) ?? "", { n: String(sitting.length) }));
-    else s.emptySince = at - EMPTY_MS; // nobody there to wait for
+    if (sitting.length && hour === c.close) said.push(fill(pick(c.closing) ?? "", { n: String(sitting.length) }));
+    else if (!sitting.length) s.emptySince = at - EMPTY_MS; // nobody there to wait for
   }
   const opens = hour === c.open && s.opened !== today;
-  // The last one out closes the day; whoever stays till morning closes it by breakfast.
-  if (s.closing && ((s.emptySince !== null && at - s.emptySince >= EMPTY_MS) || !evening)) {
-    said.push([pick(c.closed) ?? "", await book(ctx, s)].filter(Boolean).join("\n"));
-    Object.assign(s, { closing: false, since: at, minutes: {} });
+  // The last one out closes the day.
+  if (s.closing && s.emptySince !== null && at - s.emptySince >= EMPTY_MS) {
+    said.push([pick(c.closed), await book(ctx, s, s.called)].filter(Boolean).join("\n"));
+    anew();
   }
   if (opens) {
     s.opened = today;
