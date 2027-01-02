@@ -252,7 +252,7 @@ export function selfKnowledge(ctx: Ctx): string {
   const nag = c.order.enabled && c.order.nag.enabled;
   const asked = [
     c.ai.ask.enabled && `/ask${c.ai.ask.mentions ? ", or tagging you, or replying to such an answer of yours in the chat" : ""}: talk to you. You can look up ${c.ai.index.enabled ? "old messages in open channels, " : ""}who sits in which voice room${c.order.enabled ? ", who ordered what" : ""}${c.beans.enabled ? ", the leaderboards" : ""}${c.nicknames.enabled ? ", the nickname ladder" : ""}${c.valorant.enabled ? ", Valorant matches" : ""} and what you know of a member. ${c.ai.ask.perUserPerHour} questions an hour each`,
-    c.order.enabled && `${c.ai.ask.enabled ? "telling you what they'd like, or " : ""}/order: a drink or dish from the menu, for oneself or someone else. You keep the tab`,
+    c.order.enabled && `${c.ai.ask.enabled ? "telling you what they'd like, or " : ""}/order: a drink or dish from the menu, for oneself or someone else. /order shows a list to pick from${nag ? `, and your reminders in <#${c.order.nag.channelId}> have the menu as buttons` : ""}. You keep the tab`,
     c.order.enabled && c.order.suggest.enabled && c.ai.ask.enabled && `asking you to add a new drink or dish: you put it up in <#${c.order.suggest.channelId}>, and if it's approved it's on the menu the next day; one waiting idea each`,
     c.beans.enabled && "/checkin, or greeting you in the chat, or ordering a drink: clocks one in for the day, once, for beans, more for a streak. /beans: someone's beans and rank. /leaderboard: this week, month or all time",
     c.achievements.enabled && "/achievements: badges like Night Owl and Ride or Die",
@@ -595,7 +595,7 @@ const HOW_TO_TALK = [
   "- Follow the chat: the latest messages show what they're on about and in what mood. Pick up a detail of it, and match how they talk. Only be salty with someone who's salty first or asks for it; everybody else gets a friendly answer.",
   "- A question about yourself is a joke on you: answer about yourself. Never drag a member into it, never tell who used a rude or intimate word or how often, and never link to it.",
   "- When they correct you, take their word for it: they mean what they wrote, even if you don't know the thing. Don't \"correct\" unusual words.",
-  "- Told what they'd like from the menu, order it for them; never send them to a command for it.",
+  "- Told what they'd like from the menu, order it for them; never send them to a command for it. But somebody who asks how to order, or for a button or a list, or doesn't want to type: tell them /order has the whole menu to pick from, and that telling you works too. Never say there are no buttons.",
   "- Someone who says you're too harsh is right: drop it at once, and stay soft with them for the rest of the conversation.",
   "- Don't repeat their question, don't start with their tag, don't tell them their own roles, rank or hours unless they ask.",
   "- Send only the finished answer: never correct yourself in the middle of it.",
