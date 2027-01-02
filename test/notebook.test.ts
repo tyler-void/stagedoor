@@ -55,14 +55,14 @@ test("a note is about whoever wrote the line, from channels everybody reads; wha
   c.say("3", "bot", "trà lai của bot nói ra");
   c.say("4", "ann", "trà lai");
   c.say("5", "ann", "trà lai hồi tuần trước", "1", 60 * HOUR);
-  c.store.addAsk({ at: NOW - HOUR, channelId: "1", userId: "ann", question: "có trà lai không", answer: "không có" });
+  c.store.addAsk({ at: NOW - HOUR, channelId: "1", userId: "ann", question: "có trà lai không", answer: "không có", messageId: "6" });
   c.store.addAsk({ at: NOW - HOUR, channelId: "3", userId: "ann", question: "trà lai bí mật", answer: "ừ" });
   c.say("6", "ann", "@bot có trà lai không"); // the same question, as a message
   propose = noteOn("trà lai", "thèm trà lai, không phải trà lài");
   expect(await writeNotes(c.ctx)).toBe(2);
   expect(asked[0]![1].match(/^\[\d+\]/gm)).toHaveLength(2);
   expect(asked[0]![1]).toContain("ann: có trà lai không → you answered: không có");
-  expect(c.store.notesOf(["ben", "ann"]).map((n) => [n.userId, n.channelId, n.messageId])).toEqual([["ann", "1", null], ["ben", "1", "1"]]);
+  expect(c.store.notesOf(["ben", "ann"]).map((n) => [n.userId, n.channelId, n.messageId])).toEqual([["ann", "1", "6"], ["ben", "1", "1"]]);
 });
 
 test("only what the second look keeps, and what the code allows: no tags, links, long ones or made-up lines", async () => {
@@ -82,9 +82,9 @@ test("only what the second look keeps, and what the code allows: no tags, links,
   }
 });
 
-test("staying out: nothing read, nothing named, what was there is gone; /forget-me and a deleted message do the same", async () => {
+test("staying out: nothing read, what was there is gone; /forget-me, a deleted and an edited message do the same", async () => {
   const c = cafe();
-  c.say("1", "ben", "hẹn cả quán đi biển"); c.say("2", "ann", "rủ ben đi biển hoài");
+  c.say("1", "ben", "hẹn cả quán đi biển"); c.say("2", "ann", "biển thì biển luôn nha");
   propose = noteOn("biển", "đòi đi biển hoài");
   await writeNotes(c.ctx);
   expect([c.texts("ben").length, c.texts("ann").length]).toEqual([1, 1]);
@@ -93,21 +93,93 @@ test("staying out: nothing read, nothing named, what was there is gone; /forget-
   expect(shown.content).toContain("not in the notebook");
   c.pass(24 * HOUR);
   c.say("3", "ben", "biển đẹp quá trời"); c.say("4", "ann", "biển xa quá đi mất");
-  propose = noteOn("biển", "rủ ben đi biển hoài");
+  c.store.addAsk({ at: c.now() - HOUR, channelId: "1", userId: "ben", question: "biển ở đâu chú", answer: "xa" });
   await writeNotes(c.ctx);
-  expect(asked.at(-1)![1]).not.toContain("biển đẹp");
-  expect(c.texts("ann")).toHaveLength(1); // the new one names ben
+  expect(asked.at(-2)![1]).not.toMatch(/biển đẹp|biển ở đâu/);
+  expect([c.texts("ben"), c.texts("ann").length]).toEqual([[], 2]);
   await c.press("ben", "note:in");
-  c.pass(24 * HOUR);
-  c.say("5", "ben", "biển lần nữa nha"); c.say("6", "ann", "biển thì biển luôn");
-  propose = noteOn("biển", "lại đòi đi biển");
-  await writeNotes(c.ctx);
-  expect([c.texts("ben").length, c.texts("ann").length]).toEqual([1, 2]);
-  c.store.unindexMessage("6");
-  expect(c.texts("ann")).toHaveLength(1);
-  c.store.setOptOut("ann", true);
+  c.store.unindexMessage("4");
+  c.store.dropNotesFrom("2");
   expect(c.texts("ann")).toEqual([]);
-  expect(c.texts("ben")).toHaveLength(1);
+  c.pass(24 * HOUR);
+  c.say("5", "ben", "biển lần nữa nha"); c.say("6", "ann", "biển thì cũng được");
+  await writeNotes(c.ctx);
+  expect([c.texts("ben").length, c.texts("ann").length]).toEqual([1, 1]);
+  c.store.setOptOut("ann", true);
+  c.store.addAsk({ at: c.now() + HOUR, channelId: "1", userId: "ann", question: "biển đâu rồi chú", answer: "hết" }); // whatever is left of hers isn't read
+  c.pass(24 * HOUR);
+  c.say("7", "ben", "biển biển biển luôn");
+  await writeNotes(c.ctx);
+  expect(asked.at(-2)![1]).not.toContain("biển đâu rồi");
+  expect(c.texts("ann")).toEqual([]);
+});
+
+test("no note names anybody else, by any of their names; what sounds like a name isn't one", async () => {
+  const c = cafe();
+  Object.assign(c.guild.members.cache.get("ann"), { displayName: "đẹp trai 9" });
+  Object.assign(c.guild.members.cache.get("ann").user, { globalName: "Cá" });
+  const tries = ["rủ ann đi nhậu hoài", "nói đẹp trai 9 xấu trai", "ghen với cá trong quán", "thích cà phê hơn trà", "tự khen ben đẹp trai"];
+  c.say("1", "ben", "một câu đủ dài để đọc");
+  propose = () => ({ notes: tries.map((note) => ({ line: 1, note })), again: [] });
+  await writeNotes(c.ctx);
+  expect(c.texts("ben")).toEqual(["thích cà phê hơn trà", "tự khen ben đẹp trai"]);
+  const log = c.log.join();
+  expect(log).toContain("2 kept");
+  expect(log).not.toContain("cà phê"); // the log counts, it doesn't tell
+});
+
+test("while the AI is thinking: opted out, forgotten or deleted means no note; a message deleted before the night isn't read", async () => {
+  for (const change of [(c: any) => c.press("ben", "note:out"), (c: any) => c.store.setOptOut("ben", true), (c: any) => c.store.unindexMessage("1"), (c: any) => c.guild.members.cache.delete("ben")]) {
+    const c = cafe();
+    c.say("1", "ben", "một câu đủ dài để đọc");
+    c.store.addAsk({ at: NOW - HOUR, channelId: "1", userId: "ben", question: "một câu hỏi đủ dài", answer: "ừ", messageId: "1" });
+    c.store.addAsk({ at: NOW - 2 * HOUR, channelId: "1", userId: "ann", question: "một câu đủ dài của ann", answer: "ừ" }); // by /ask
+    propose = noteOn("đủ dài", "nói câu rất là dài");
+    check = (e) => { void change(c); return { verdicts: e.map((x) => ({ n: x.n, verdict: "keep" })) }; };
+    expect(await writeNotes(c.ctx)).toBe(1);
+    expect([c.texts("ben"), c.texts("ann").length]).toEqual([[], 1]);
+  }
+  const c = cafe();
+  c.say("1", "ben", "@bot một câu đủ dài");
+  c.store.addAsk({ at: NOW - HOUR, channelId: "1", userId: "ben", question: "một câu đủ dài", answer: "ừ", messageId: "1" });
+  c.store.unindexMessage("1");
+  asked = [];
+  expect(await writeNotes(c.ctx)).toBe(0);
+  expect(asked).toEqual([]); // nothing left to read
+});
+
+test("questions from a channel the index leaves out aren't read; one person's question doesn't hide another's message", async () => {
+  const c = cafe();
+  c.config.ai.index.excludeChannels = ["2"];
+  c.store.addAsk({ at: NOW - HOUR, channelId: "2", userId: "ben", question: "trong kênh bị loại ra", answer: "ừ" });
+  c.store.addAsk({ at: NOW - HOUR, channelId: "1", userId: "ann", question: "đúng không", answer: "đúng", messageId: "8" });
+  c.say("9", "ben", "trà sữa ngon hơn đúng không");
+  await writeNotes(c.ctx);
+  expect(asked[0]![1]).not.toContain("bị loại ra");
+  expect(asked[0]![1]).toContain("trà sữa ngon hơn");
+});
+
+test("a member list that won't load isn't an empty day: it's tried again", async () => {
+  const c = cafe();
+  c.say("1", "ben", "một câu đủ dài để đọc");
+  c.guild.memberCount = 99;
+  c.guild.members.fetch = async () => { throw new Error("timed out"); };
+  await expect(notebook.everyMinute!(c.ctx)).rejects.toThrow("isn't known");
+  c.guild.memberCount = 3;
+  await notebook.everyMinute!(c.ctx);
+  expect(asked[0]![1]).toContain("một câu đủ dài");
+});
+
+test("the fullest page fits Discord's message; a full book keeps the joke that just came up again", async () => {
+  const c = cafe();
+  c.config.ai.memory.perPerson = 12;
+  for (let n = 0; n < 14; n++) c.store.addNote({ userId: "ben", text: `${n} `.padEnd(120, "x"), channelId: "1", messageId: null, at: NOW - (40 - n) * HOUR }, 12);
+  const p = await c.page("ben");
+  expect([c.texts("ben").length, p.content.length < 2000, p.components.length <= 5]).toEqual([12, true, true]);
+  c.say("1", "ben", "một câu đủ dài để đọc");
+  propose = () => ({ notes: [{ line: 1, note: "chuyện mới toanh" }], again: [1] });
+  await writeNotes(c.ctx);
+  expect([c.texts("ben").length, c.texts("ben")[0]!.startsWith("2 "), c.texts("ben").at(-1)]).toEqual([12, true, "chuyện mới toanh"]);
 });
 
 test("/so-tay: one's own only, one or all erased; a button with somebody else's note does nothing", async () => {
@@ -167,5 +239,5 @@ test("off by default; its settings are checked", () => {
   expect(parseConfig({ guildId: "100000000000000000" }).ai.memory.enabled).toBe(false);
   const ok = { enabled: true, channelId: "100000000000000001" };
   expect(read(ok)).not.toThrow();
-  for (const bad of [null, { enabled: true }, { ...ok, perPerson: 0 }, { ...ok, days: 0 }, { ...ok, hour: 24 }]) expect(read(bad)).toThrow("ai.memory");
+  for (const bad of [null, { enabled: true }, { ...ok, perPerson: 0 }, { ...ok, perPerson: 13 }, { ...ok, days: 0 }, { ...ok, hour: 24 }]) expect(read(bad)).toThrow("ai.memory");
 });

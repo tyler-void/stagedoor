@@ -305,7 +305,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!isPlain(mem)) problems.push("ai.memory must be an object");
     else if (mem.enabled) {
       id("ai.memory.channelId", mem.channelId);
-      if (!(Number.isInteger(mem.perPerson) && mem.perPerson >= 1 && mem.perPerson <= 20)) problems.push("ai.memory.perPerson must be 1 to 20");
+      if (!(Number.isInteger(mem.perPerson) && mem.perPerson >= 1 && mem.perPerson <= 12)) problems.push("ai.memory.perPerson must be 1 to 12");
       if (!(mem.days >= 1)) problems.push("ai.memory.days must be 1 or more");
       if (!(Number.isInteger(mem.hour) && mem.hour >= 0 && mem.hour <= 23)) problems.push("ai.memory.hour must be 0-23");
     }

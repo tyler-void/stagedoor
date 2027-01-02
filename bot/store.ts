@@ -105,6 +105,7 @@ export class Store {
     `);
     // Columns added after the first release.
     const columns = this.db.query<{ name: string }, []>("PRAGMA table_info(activity)").all().map((c) => c.name);
+    if (!this.db.query<{ name: string }, []>("PRAGMA table_info(asks)").all().some((c) => c.name === "message_id")) this.db.exec("ALTER TABLE asks ADD COLUMN message_id TEXT");
     if (!columns.includes("night_seconds")) this.db.exec("ALTER TABLE activity ADD COLUMN night_seconds INTEGER NOT NULL DEFAULT 0");
     // The message-to-row lookup, added after the index; filled from the index once.
     this.db.exec("CREATE TABLE IF NOT EXISTS msg_rows (message_id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL)");
@@ -263,7 +264,8 @@ export class Store {
   }
 
   unindexMessage(messageId: string) {
-    this.db.query("DELETE FROM notes WHERE message_id = ?1").run(messageId); // what's taken back isn't remembered either
+    this.dropNotesFrom(messageId); // what's taken back isn't remembered either
+    this.db.query("DELETE FROM asks WHERE message_id = ?1").run(messageId);
     const old = this.db.query<{ r: number }, [string]>("SELECT fts_rowid AS r FROM msg_rows WHERE message_id = ?1").get(messageId);
     if (!old) return;
     this.db.query("DELETE FROM msg_fts WHERE rowid = ?1").run(old.r);
@@ -491,8 +493,9 @@ export class Store {
   }
 
   /** A question asked with /ask and the answer given: for follow-ups, and later an eval set. */
-  addAsk(a: { at: number; channelId: string; userId: string; question: string; answer: string }) {
-    this.db.query("INSERT INTO asks (at, channel_id, user_id, question, answer) VALUES (?1, ?2, ?3, ?4, ?5)").run(a.at, a.channelId, a.userId, a.question, a.answer);
+  /** `messageId`: the message it was asked in, so that it goes when that's deleted; /ask has none. */
+  addAsk(a: { at: number; channelId: string; userId: string; question: string; answer: string; messageId?: string | null }) {
+    this.db.query("INSERT INTO asks (at, channel_id, user_id, question, answer, message_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").run(a.at, a.channelId, a.userId, a.question, a.answer, a.messageId ?? null);
   }
 
   /** The latest questions and answers in a channel since `sinceMs`, oldest first. */
@@ -504,8 +507,8 @@ export class Store {
       .map((r) => ({ at: r.at, userId: r.user_id, question: r.question, answer: r.answer }));
   }
 
-  asksBetween(fromMs: number, toMs: number): { at: number; channelId: string; userId: string; question: string; answer: string }[] {
-    return this.db.query<{ at: number; channelId: string; userId: string; question: string; answer: string }, [number, number]>("SELECT at, channel_id AS channelId, user_id AS userId, question, answer FROM asks WHERE at >= ?1 AND at < ?2 ORDER BY at").all(fromMs, toMs);
+  asksBetween(fromMs: number, toMs: number): { at: number; channelId: string; userId: string; question: string; answer: string; messageId: string | null }[] {
+    return this.db.query<{ at: number; channelId: string; userId: string; question: string; answer: string; messageId: string | null }, [number, number]>("SELECT at, channel_id AS channelId, user_id AS userId, question, answer, message_id AS messageId FROM asks WHERE at >= ?1 AND at < ?2 ORDER BY at").all(fromMs, toMs);
   }
 
   // ---- the notebook (features/notebook.ts)
@@ -526,6 +529,12 @@ export class Store {
     this.db.query("DELETE FROM notes WHERE user_id = ?1 AND id NOT IN (SELECT id FROM notes WHERE user_id = ?1 ORDER BY fresh DESC, id DESC LIMIT ?2)").run(n.userId, most);
   }
 
+  /** Whether what someone said is still there: not deleted, and not forgotten on their wish. */
+  stillSaid(userId: string, at: number, messageId: string | null): boolean {
+    if (messageId === null) return this.db.query("SELECT 1 FROM asks WHERE user_id = ?1 AND at = ?2 LIMIT 1").get(userId, at) !== null;
+    return this.db.query("SELECT 1 FROM msg_rows WHERE message_id = ?1 UNION SELECT 1 FROM asks WHERE message_id = ?1 LIMIT 1").get(messageId) !== null;
+  }
+
   /** These people's notes, oldest first. */
   notesOf(userIds: string[]): { id: number; userId: string; text: string; channelId: string; messageId: string | null; at: number; fresh: number }[] {
     return this.db
@@ -537,6 +546,10 @@ export class Store {
   dropNotes(userId: string, id?: number) {
     if (id === undefined) this.db.query("DELETE FROM notes WHERE user_id = ?1").run(userId);
     else this.db.query("DELETE FROM notes WHERE user_id = ?1 AND id = ?2").run(userId, id);
+  }
+
+  dropNotesFrom(messageId: string) {
+    this.db.query("DELETE FROM notes WHERE message_id = ?1").run(messageId);
   }
 
   /** Notes that came up again start their time anew. */

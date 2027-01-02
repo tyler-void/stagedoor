@@ -13,8 +13,10 @@ rejected:
 ---
 
 The model names a line, and the code takes the author of that line as the one the note is about; it can't choose
-somebody. An unclear or missing verdict from the second call counts as no.
+somebody. A note that names any other member is thrown away, so nobody is in somebody else's notes either. An unclear
+or missing verdict from the second call counts as no.
 
-Notes go with their source: deleted when the message is, on /forget-me, and when somebody opts out of the notebook
-alone (/so-tay). People who opted out aren't read, and a note that names them is thrown away. Each note keeps its
-channel, so that it can only be used where everyone could have read it, once answers use notes at all.
+Notes go with their source: when the message is deleted or edited (questions asked by tagging him too, `asks` keeps
+their message), on /forget-me, and when somebody opts out of the notebook alone (/so-tay). A question by /ask has no
+message to delete. All of it is looked at again right before a note is kept, since the calls take a while. Each note
+keeps its channel, so that it can only be used where everyone could have read it, once answers use notes at all.
