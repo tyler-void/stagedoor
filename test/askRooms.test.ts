@@ -712,3 +712,18 @@ test("ordering by saying it: for oneself, for a friend, the usual; the menu's li
   expect(offered).not.toContain("order_item");
 });
 
+test("he knows every way to order: by telling him, from a list, and by the buttons where there are any", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  const on = (nag: boolean) => ({ ...c, order: { ...c.order, enabled: true, menu: { Tea: ["x"] }, nag: { ...c.order.nag, enabled: nag, channelId: "1" } } });
+  s.ctx.config = () => on(true);
+  const all = (await chat(s, `<@${BOT}> có nút không chú`)).all;
+  expect(all).toContain("telling you what they'd like, or /order");
+  expect(all).toContain("/order shows a list to pick from, and your reminders in <#1> have the menu as buttons");
+  expect(all).toContain("Never just say there are no buttons");
+  s.ctx.config = () => on(false);
+  expect((await chat(s, `<@${BOT}> có nút không chú`)).all).not.toContain("have the menu as buttons");
+  s.ctx.config = () => ({ ...on(true), order: { ...on(true).order, enabled: false } });
+  const closed = (await chat(s, `<@${BOT}> có nút không chú`)).all;
+  for (const gone of ["no buttons", "/order has the whole menu", "as buttons"]) expect(closed).not.toContain(gone);
+});
