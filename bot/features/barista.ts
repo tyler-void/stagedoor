@@ -659,6 +659,15 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
         .filter((m) => mayQuote(ctx, m) && !m.interactionMetadata && (!q.chat || m.id !== q.chat.messageId) && (m.content || m.embeds.length))
         .map((m) => `${m.member?.displayName ?? m.author.username}: ${untag(textOf(m), names).replace(/\s+/g, " ").slice(0, 200)}`)
     : [];
+  // What they wrote themselves a moment ago: "chú confirm giúp" is about that, and among the latest messages it gets lost.
+  const mine = live
+    ? [...live.values()]
+        .filter((m) => m.author.id === q.userId && mayQuote(ctx, m) && !m.interactionMetadata && m.content && m.id !== q.chat?.messageId && ctx.now().getTime() - m.createdTimestamp < JUST_MS && calledWith(m.content, tagsOf(ctx), false) === null)
+        .sort((a, b) => b.createdTimestamp - a.createdTimestamp)
+        .slice(0, 3)
+        .reverse()
+        .map((m) => `"${untag(m.content, names).replace(/\s+/g, " ").slice(0, 300)}"`)
+    : [];
   const { text, calls } = await writeWithTools(
     ctx,
     q.chat ? "mention" : "ask",
@@ -677,7 +686,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
     turns,
     [
       `Right now it's ${new Intl.DateTimeFormat("en-GB", { timeZone: c.timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ctx.now())}.`,
-      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${lastAbout ? `\n(The last person talked about before this was <@${lastAbout}> "${names.user(lastAbout)}". If they say nó, ổng, bả, thằng đó, con đó, him, her or the like without a name, that's who they mean.)` : ""}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
+      `${asker?.displayName ?? q.username} (<@${q.userId}>) ${q.chat ? "says to you" : "asks"}: ${plainQuestion || "(only tagged you)"}${lastAbout ? `\n(The last person talked about before this was <@${lastAbout}> "${names.user(lastAbout)}". If they say nó, ổng, bả, thằng đó, con đó, him, her or the like without a name, that's who they mean.)` : ""}${mine.length ? `\n(Right before this, in the same channel, they wrote: ${mine.join(", then ")}. If their question has nothing of its own to hold on to, like \"confirm đi\" or \"đúng không\", it's about that; what others said to it is in the latest messages.)` : ""}${q.chat?.clockedIn ? "\n(They just came in and greeted you, which clocked them in for today. The numbers are added under your answer, so don't give any; greet them back in your way, and answer whatever else they said.)" : ""}${here && q.chat?.about ? `\nAbout this message of ${q.chat.about.author}: ${untag(q.chat.about.text, names).slice(0, 500)}` : ""}`,
       `People:\n${profiles.join("\n") || "(nobody in particular)"}`,
       `Voice rooms right now (live; you can see them, ${mayMove(ctx, q.userId) ? "and move people between them if this person tells you to, but not throw anyone out" : "but you won't move or remove anyone for this person: only a Café Owner may ask that"}):\n${roomsNow(ctx, q.channelId)}`,
       ...(c.beans.enabled ? [standings(ctx)].filter(Boolean) : []),
@@ -722,6 +731,12 @@ async function orderFor(ctx: Ctx, q: Question, input: unknown): Promise<string> 
   return `Ordered: ${drink} for <@${forId}>${forId === q.userId ? "" : `, a treat from <@${q.userId}>`}. The café's own line about it is shown under your answer, so add only a few words of yours.`;
 }
 
+/** How long ago somebody may have written a line for their question to go on from it. */
+const JUST_MS = 10 * 60_000;
+
+/** What counts as calling the bot: its own tag, or that of its role of the same name, which Discord's list may pick. */
+const tagsOf = (ctx: Ctx): string[] => [ctx.client.user.id, ctx.guild().members.me?.roles.botRole?.id].filter((id): id is string => Boolean(id));
+
 /** The bot's own chat replies, so an answer to one goes on with the conversation without a tag. */
 const said = new Set<string>();
 
@@ -737,12 +752,9 @@ async function onCalled(ctx: Ctx, m: Message): Promise<void> {
   if (!c.ai.enabled || !c.ai.ask.enabled || !c.ai.ask.mentions || m.author.bot || m.webhookId || m.system || m.guildId !== c.guildId) return;
   const parentId = "parentId" in m.channel ? m.channel.parentId : null;
   if (!inScope(c, m.channelId, parentId)) return;
-  const me = ctx.client.user.id;
-  // Picking the bot in Discord's list may tag its role of the same name.
-  const role = ctx.guild().members.me?.roles.botRole?.id;
   // A forward has a reference too, maybe to a channel this one can't see: only a reply in this channel counts.
   const replyTo = m.reference?.type === MessageReferenceType.Default && m.reference.channelId === m.channelId ? (m.reference.messageId ?? null) : null;
-  const question = calledWith(m.content, role ? [me, role] : [me], replyTo !== null && said.has(replyTo));
+  const question = calledWith(m.content, tagsOf(ctx), replyTo !== null && said.has(replyTo));
   if (question === null) return;
   // Saying hello to the guard is clocking in, whether or not he feels like answering.
   const clocked = greets(question) ? clockIn(ctx, m.author.id) : null;
