@@ -232,7 +232,7 @@ async function chat(s: ReturnType<typeof server>, content: string, over: Record<
   const m: any = {
     id: `m${next++}`, content, guildId: config.guildId, channelId, system: false, embeds: [], createdTimestamp: 1,
     author: { id: over.author ?? "ben", username: "ben", bot: over.bot ?? false }, member: { displayName: "ben" },
-    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", channelId, createdTimestamp: over.written ?? Date.now(), content: "chatter", embeds: [], author: { id: over.writer ?? "cat", username: "ann" }, member: { displayName: "ann" } }], ...(over.before ?? []).map(([who, text, ago]: [string, string, number], n: number) => [`b${n}`, { id: `b${n}`, channelId, createdTimestamp: s.ctx.now().getTime() - ago, content: text, embeds: [], author: { id: who, username: who }, member: { displayName: who } }])] as any) } },
+    channel: { id: channelId, parentId: null, sendTyping: async () => {}, messages: { fetch: async () => new Map([["x", { id: "x", channelId, createdTimestamp: over.written ?? Date.now(), content: "chatter", embeds: [], author: { id: over.writer ?? "cat", username: "ann" }, member: { displayName: "ann" } }], ...(over.before ?? []).map(([who, text, ago, replyTo]: [string, string, number, string?], n: number) => [`b${n}`, { id: `b${n}`, channelId, createdTimestamp: s.ctx.now().getTime() - ago, content: text, embeds: [], author: { id: who, username: who }, member: { displayName: who }, ...(replyTo ? { reference: { type: 0, channelId, messageId: replyTo } } : {}) }]), ...(over.itself ? [[m.id, m]] : [])] as any) } },
     reference: over.replyTo ? { type: over.forward ? 1 : 0, channelId: over.refChannel ?? channelId, messageId: over.replyTo } : null,
     fetchReference: async () => ({ content: over.quoted ?? "", embeds: [], author: { id: "ann", username: "ann" }, member: { displayName: "ann" } }),
     react: async (e: string) => void reactions.push(e),
@@ -736,6 +736,11 @@ test("what the asker wrote right before stands beside the question; not others' 
   expect(beside(all)).toContain('they wrote: "hai", then "ba", then "mua nước là điểm danh được".');
   expect(beside(all)).not.toMatch(/của ann|cũ rồi|hỏi rồi|một/);
   expect(beside((await chat(s, `<@${BOT}> chú confirm giúp`, { before: [["ann", "của ann", 5000]] })).all)).toBeUndefined();
+  // Each on its own, so that none only fails to fit: too long ago, said to the bot by its tag, or as a reply to it; and never the question itself.
+  const first = await chat(s, `<@${BOT}> hỏi cái này`);
+  for (const line of [["ben", "cũ rồi", 11 * 60_000], ["ben", `<@${BOT}> hỏi rồi`, 5000], ["ben", "trả lời chú nè", 5000, first.id], ["ben", "", 5000]]) expect([line[1], beside((await chat(s, `<@${BOT}> chú confirm giúp`, { before: [line] })).all)]).toEqual([line[1], undefined]);
+  const reply = await chat(s, "đúng không chú", { replyTo: first.id, itself: true, before: [["ben", "trả lời ann nè", 5000, "m-of-ann"]] });
+  expect(beside(reply.all)).toContain('they wrote: "trả lời ann nè".');
   s.store.setOptOut("ben", true);
   expect(beside((await chat(s, `<@${BOT}> chú confirm giúp`, { before })).all)).toBeUndefined();
   s.store.setOptOut("ben", false);

@@ -662,7 +662,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
   // What they wrote themselves a moment ago: "chú confirm giúp" is about that, and among the latest messages it gets lost.
   const mine = live
     ? [...live.values()]
-        .filter((m) => m.author.id === q.userId && mayQuote(ctx, m) && !m.interactionMetadata && m.content && m.id !== q.chat?.messageId && ctx.now().getTime() - m.createdTimestamp < JUST_MS && calledWith(m.content, tagsOf(ctx), false) === null)
+        .filter((m) => m.author.id === q.userId && mayQuote(ctx, m) && !m.interactionMetadata && m.content && m.id !== q.chat?.messageId && ctx.now().getTime() - m.createdTimestamp < JUST_MS && asksHim(ctx, m) === null)
         .sort((a, b) => b.createdTimestamp - a.createdTimestamp)
         .slice(0, 3)
         .reverse()
@@ -747,14 +747,22 @@ export function calledWith(content: string, tags: string[], repliesToChat: boole
   return own.reduce((text, re) => text.replace(re, " "), content).replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
+/** The message this one replies to. A forward has a reference too, maybe to a channel this one can't see: only a reply in this channel counts. */
+const repliesTo = (m: Message): string | null => (m.reference?.type === MessageReferenceType.Default && m.reference.channelId === m.channelId ? (m.reference.messageId ?? null) : null);
+
+/** What a message asks the bot, by its tag or as a reply to one of its chat answers; null when it isn't for it. */
+function asksHim(ctx: Ctx, m: Message): string | null {
+  const replyTo = repliesTo(m);
+  return calledWith(m.content, tagsOf(ctx), replyTo !== null && said.has(replyTo));
+}
+
 async function onCalled(ctx: Ctx, m: Message): Promise<void> {
   const c = ctx.config();
   if (!c.ai.enabled || !c.ai.ask.enabled || !c.ai.ask.mentions || m.author.bot || m.webhookId || m.system || m.guildId !== c.guildId) return;
   const parentId = "parentId" in m.channel ? m.channel.parentId : null;
   if (!inScope(c, m.channelId, parentId)) return;
-  // A forward has a reference too, maybe to a channel this one can't see: only a reply in this channel counts.
-  const replyTo = m.reference?.type === MessageReferenceType.Default && m.reference.channelId === m.channelId ? (m.reference.messageId ?? null) : null;
-  const question = calledWith(m.content, tagsOf(ctx), replyTo !== null && said.has(replyTo));
+  const replyTo = repliesTo(m);
+  const question = asksHim(ctx, m);
   if (question === null) return;
   // Saying hello to the guard is clocking in, whether or not he feels like answering.
   const clocked = greets(question) ? clockIn(ctx, m.author.id) : null;
