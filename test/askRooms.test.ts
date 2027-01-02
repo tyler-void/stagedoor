@@ -720,7 +720,10 @@ test("he knows every way to order: by telling him, from a list, and by the butto
   const all = (await chat(s, `<@${BOT}> có nút không chú`)).all;
   expect(all).toContain("telling you what they'd like, or /order");
   expect(all).toContain("/order shows a list to pick from, and your reminders in <#1> have the menu as buttons");
-  expect(all).toContain("Never say there are no buttons");
+  expect(all).toContain("Never just say there are no buttons");
   s.ctx.config = () => on(false);
   expect((await chat(s, `<@${BOT}> có nút không chú`)).all).not.toContain("have the menu as buttons");
+  s.ctx.config = () => ({ ...on(true), order: { ...on(true).order, enabled: false } });
+  const closed = (await chat(s, `<@${BOT}> có nút không chú`)).all;
+  for (const gone of ["no buttons", "/order has the whole menu", "as buttons"]) expect(closed).not.toContain(gone);
 });

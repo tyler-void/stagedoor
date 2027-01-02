@@ -586,6 +586,10 @@ interface Question {
 }
 type HasMessages = { messages: { fetch(options: { limit: number }): Promise<ReadonlyMap<string, Message>> } };
 
+/** How he takes orders; only while the café takes any. */
+const HOW_TO_ORDER =
+  "- Told what they'd like from the menu, order it for them; never send them to a command for it. But somebody who asks how to order, or for a button or a list, or doesn't want to type: tell them /order has the whole menu to pick from, and that telling you works too. Never just say there are no buttons: point to that list.";
+
 /** What made his answers sound like a machine's, in what he was asked in the last days of 2026. */
 const HOW_TO_TALK = [
   "How to talk:",
@@ -595,7 +599,6 @@ const HOW_TO_TALK = [
   "- Follow the chat: the latest messages show what they're on about and in what mood. Pick up a detail of it, and match how they talk. Only be salty with someone who's salty first or asks for it; everybody else gets a friendly answer.",
   "- A question about yourself is a joke on you: answer about yourself. Never drag a member into it, never tell who used a rude or intimate word or how often, and never link to it.",
   "- When they correct you, take their word for it: they mean what they wrote, even if you don't know the thing. Don't \"correct\" unusual words.",
-  "- Told what they'd like from the menu, order it for them; never send them to a command for it. But somebody who asks how to order, or for a button or a list, or doesn't want to type: tell them /order has the whole menu to pick from, and that telling you works too. Never say there are no buttons.",
   "- Someone who says you're too harsh is right: drop it at once, and stay soft with them for the rest of the conversation.",
   "- Don't repeat their question, don't start with their tag, don't tell them their own roles, rank or hours unless they ask.",
   "- Send only the finished answer: never correct yourself in the middle of it.",
@@ -664,6 +667,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
       "",
       q.chat ? "A member called you by tagging you or replying to you in the chat. Answer like someone in the conversation: one short sentence, two at most, under 25 words, in character; up to 60 when they ask what you or a role can do, or about someone's past here. If they only tagged you, ask what they want." : "Members ask you things with /ask. A question about facts gets a full answer; banter gets one or two short lines.",
       HOW_TO_TALK,
+      ...(c.order.enabled ? [HOW_TO_ORDER] : []),
       "Each question comes with profiles of the people it's about (the bot's own records: reliable), who is in which voice room right now, who ordered drinks, the leaderboards and the nickname ladder, the channel's latest messages, and a first keyword search. If a room or a person isn't in the room list, say you don't see them, not where they are. Tag rooms like <#123>. Earlier questions and your answers in this channel come before it, so follow-ups like \"and him?\" or \"go look\" refer to them.",
       "You have tools over the server's whole message history and the Valorant match log. For anything about what happened, what someone said, is like or used to do, call one before answering, unless the messages below already tell: numbers from a profile are no answer to \"what's he like\". Then tell it like a story, with one or two concrete things they said or did, never as a list of counts and dates. For jokes and small talk, call none; for something from the menu, order_item, and never say you ordered without it. read_messages for someone's messages in a channel or a period (\"what did X say back then\", \"look in #channel\"), search_messages for a topic (a few distinctive keywords; narrow by author, channel, dates), member_profile, valorant_matches for games (newest first: \"the last match\" is the first one). Up to 4 tool calls; usually 1 or 2 is enough.",
       "To say who someone is, use their profile and what their messages show. Tease in character, but never cruelly, and don't speculate about private matters.",
