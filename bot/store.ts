@@ -309,7 +309,7 @@ export class Store {
    * an author, a channel, a time range. What the barista's search tools run on. `within` is required:
    * the channels whose messages may be used (visibility.ts), applied before the limit.
    */
-  findMessages(f: { within: Iterable<string>; query?: string | null; authorId?: string | null; channelIds?: string[] | null; afterMs?: number | null; beforeMs?: number | null; order?: "newest" | "oldest"; limit: number }): IndexEntry[] {
+  findMessages(f: { within: Iterable<string>; query?: string | null; authorId?: string | null; channelIds?: string[] | null; afterMs?: number | null; beforeMs?: number | null; order?: "newest" | "oldest"; /** Leave out anything shorter: the best matches of a query are otherwise the shortest messages. */ minLength?: number; limit: number }): IndexEntry[] {
     const where: string[] = [WITHIN];
     const args: (string | number)[] = [JSON.stringify([...f.within])];
     if (f.query) {
@@ -332,7 +332,11 @@ export class Store {
       where.push("CAST(at AS INTEGER) < ?");
       args.push(f.beforeMs);
     }
-    const order = f.query ? "bm25(msg_fts)" : `CAST(at AS INTEGER) ${f.order === "oldest" ? "ASC" : "DESC"}`;
+    if (f.minLength) {
+      where.push("length(content) >= ?");
+      args.push(f.minLength);
+    }
+    const order = f.query && !f.order ? "bm25(msg_fts)" : `CAST(at AS INTEGER) ${f.order === "oldest" ? "ASC" : "DESC"}`;
     args.push(Math.max(1, Math.min(f.limit, 50)));
     return this.db
       .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, (string | number)[]>(

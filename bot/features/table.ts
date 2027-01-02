@@ -1,9 +1,11 @@
 // /table: the week in voice as coffee rings on the café's one table (what each mark means and how
 // it's drawn: ../table.ts). Café Wrapped carries the finished table; the next week starts clean.
 
+import { fileURLToPath } from "node:url";
 import { AttachmentBuilder, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { dayKey, daysBefore, duration, fill } from "../logic.ts";
+import { t as say } from "../words.ts";
 import { DRINKS, type Guest, type Pair, plainName, ringsOf, type Seats, seat, seated } from "../table.ts";
 import type { Job } from "../drawTable.ts";
 import { lastOut } from "./lastOut.ts";
@@ -74,7 +76,8 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
 }
 
 async function draw(job: Job): Promise<Uint8Array> {
-  const child = Bun.spawn([process.execPath, new URL("../drawTable.ts", import.meta.url).pathname], {
+  // fileURLToPath, not .pathname: on Windows .pathname is "/C:/...", which isn't a path.
+  const child = Bun.spawn([process.execPath, fileURLToPath(new URL("../drawTable.ts", import.meta.url))], {
     stdin: new Blob([JSON.stringify(job)]),
     stdout: "pipe",
     stderr: "pipe",
@@ -105,12 +108,13 @@ async function make(ctx: Ctx, finished: boolean): Promise<Drawn | null> {
   const image = await inTurn(() => draw(job));
   const nearest = pairs.find((p) => guests.some((g) => g.id === p.a) && guests.some((g) => g.id === p.b));
   const night = (g: Guest) => Math.round((100 * g.days.reduce((sum, d) => sum + d.night, 0)) / total(g));
+  const c = ctx.config();
   const text = [
     guests.map((g) => `<@${g.id}> ${hours(g)}`).join(" · "),
-    others.length ? `Also dropped by: ${others.slice(0, OTHERS).map((g) => `<@${g.id}>`).join(" ")}${others.length > OTHERS ? ` and ${others.length - OTHERS} more` : ""}` : "",
-    "-# A ring is an hour in voice, the last one still being drawn. Everyone's drink has its own colour. Darker: after midnight. Closer cups: more time together.",
+    others.length ? `${say(c, "Also dropped by:")} ${others.slice(0, OTHERS).map((g) => `<@${g.id}>`).join(" ")}${others.length > OTHERS ? ` ${say(c, "and {n} more", { n: others.length - OTHERS })}` : ""}` : "",
+    `-# ${say(c, "A ring is an hour in voice, the last one still being drawn. Everyone's drink has its own colour. Darker: after midnight. Closer cups: more time together.")}`,
   ];
-  const alt = `${title}.${ticket ? ` By ${nameOf(last!.id)}'s rings lies a small pink slip: ${ticket.title}, ${ticket.time}, ${ticket.note}.` : ""} Rings left by everyone's drinks on a paper table, one per hour in voice. ${guests.map((g) => `${nameOf(g.id)}: ${hours(g)}, ${night(g)}% after midnight`).join("; ")}.${nearest ? ` Closest together: ${nameOf(nearest.a)} and ${nameOf(nearest.b)}, ${duration(nearest.seconds)}.` : ""}`;
+  const alt = `${title}.${ticket ? ` ${say(c, "By {name}'s rings lies a small pink slip: {title}, {time}, {note}.", { name: nameOf(last!.id), ...ticket })}` : ""} ${say(c, "Rings left by everyone's drinks on a paper table, one per hour in voice.")} ${guests.map((g) => say(c, "{name}: {hours}, {night}% after midnight", { name: nameOf(g.id), hours: hours(g), night: night(g) })).join("; ")}.${nearest ? ` ${say(c, "Closest together: {a} and {b}, {time}.", { a: nameOf(nearest.a), b: nameOf(nearest.b), time: duration(nearest.seconds) })}` : ""}`;
   return { image, text: text.filter(Boolean).join("\n"), alt: alt.slice(0, 1024) };
 }
 
@@ -132,7 +136,7 @@ export const table: Feature = {
 
   commands(config) {
     if (!config.table.enabled || !config.voice.enabled) return [];
-    return [new SlashCommandBuilder().setName("table").setDescription("The café's table this week: a coffee ring for every hour in voice").toJSON()];
+    return [new SlashCommandBuilder().setName("table").setDescription(say(config, "The café's table this week: a coffee ring for every hour in voice")).toJSON()];
   },
 
   command: {
@@ -143,11 +147,11 @@ export const table: Feature = {
         t = await weekTable(ctx);
       } catch (err) {
         ctx.log(`table: couldn't draw it: ${(err as Error).message}`);
-        await i.editReply("☕ The table is being wiped. Try again in a moment.");
+        await i.editReply(say(ctx.config(), "☕ The table is being wiped. Try again in a moment."));
         return;
       }
-      if (!t) return void (await i.editReply("☕ The table is still clean: nobody has sat down in voice this week."));
-      await i.editReply({ content: `☕ **The café's table this week**\n${t.text}`, files: [tableFile(t)], allowedMentions: { parse: [] } });
+      if (!t) return void (await i.editReply(say(ctx.config(), "☕ The table is still clean: nobody has sat down in voice this week.")));
+      await i.editReply({ content: `${say(ctx.config(), "☕ **The café's table this week**")}\n${t.text}`, files: [tableFile(t)], allowedMentions: { parse: [] } });
     },
   },
 

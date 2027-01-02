@@ -8,6 +8,8 @@ import type { Pin, Rank } from "./logic.ts";
 export interface BotConfig {
   guildId: string;
   timeZone: string;
+  /** The language of the bot's own fixed texts (words.ts): "en" or "vi". Texts that are settings are in whatever you write them in. */
+  words: "en" | "vi";
   /** Put before every slash command's name, e.g. "dev-" for a test bot: /dev-ask next to the real /ask. */
   commandPrefix: string;
   /**
@@ -48,6 +50,12 @@ export interface BotConfig {
   achievements: { enabled: boolean; channelId: string | null };
   /** The week in review, posted once a week (weekday 0 = Sunday), with a few lines from the AI if it's on. */
   wrapped: { enabled: boolean; channelId: string; weekday: number; hour: number };
+  /**
+   * Opening hours: a line of `opening` at `open`; at `close` one of `closing` if people sit in voice ({n}), and once they've
+   * gone one of `closed` with the day's `book` ({date}, {customers}, {orders}, {time}) and a `row` for each customer
+   * ({user}, {time}, {items}; `nothing` for who ordered nothing), `more` for the rest ({n}), or `nobody`.
+   */
+  hours: { enabled: boolean; channelId: string; open: number; close: number; opening: string[]; closing: string[]; closed: string[]; book: string; row: string; more: string; nothing: string; nobody: string };
   /** A question or poll each evening to get people talking: from the AI if it's on, else from `prompts`. */
   evening: { enabled: boolean; channelId: string; hour: number; pollHours: number; /** Members may add answers to a poll; the AI reads each one first, so it needs `ai`. */ ownOptions: boolean; about: string; prompts: string[] };
   /**
@@ -86,6 +94,7 @@ export interface BotConfig {
 const DEFAULTS: BotConfig = {
   guildId: "",
   timeZone: "UTC",
+  words: "en",
   commandPrefix: "",
   onlyChannels: [],
   voice: { enabled: false, minHumans: 2, ignoreChannels: [] },
@@ -132,6 +141,11 @@ const DEFAULTS: BotConfig = {
   status: { enabled: false, busy: ["☕ {n} in the café"], empty: ["🪑 The café is empty"] },
   occasions: {},
   valorant: { enabled: false, matchesFile: "/app/feeds/matches.jsonl" },
+  hours: {
+    enabled: false, channelId: "", open: 7, close: 22,
+    opening: ["☀️ Good morning, we're open."], closing: ["🌙 It's late. I'll lock up once you've all gone home."], closed: ["🔒 That's everybody. Closed."],
+    book: "📒 **{date}**: {customers} customers, {orders} orders, {time} in voice", row: "{user} · {time} · {items}", more: "and {n} more", nothing: "ordered nothing", nobody: "📒 Nobody came today.",
+  },
   wrapped: { enabled: false, channelId: "", weekday: 0, hour: 21 },
   evening: { enabled: false, channelId: "", hour: 20, pollHours: 4, ownOptions: true, about: "a group of friends who chat, hang out in voice and play games", prompts: ["What's the best thing that happened to you this week?"] },
   ai: {
@@ -170,6 +184,7 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (typeof v !== "string" || !SNOWFLAKE.test(v)) problems.push(`${path} must be a Discord ID (digits), not ${JSON.stringify(v)}`);
   };
   id("guildId", c.guildId);
+  if (c.words !== "en" && c.words !== "vi") problems.push('words must be "en" or "vi"');
   try {
     new Intl.DateTimeFormat("en", { timeZone: c.timeZone });
   } catch {
@@ -245,6 +260,15 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!(c.customerOfTheDay.hour >= 0 && c.customerOfTheDay.hour <= 23)) problems.push("customerOfTheDay.hour must be 0-23");
   }
   if (c.achievements.enabled && c.achievements.channelId !== null) id("achievements.channelId", c.achievements.channelId);
+  if (!isPlain(c.hours)) problems.push("hours must be an object");
+  else if (c.hours.enabled) {
+    const h = c.hours;
+    id("hours.channelId", h.channelId);
+    for (const key of ["open", "close"] as const) if (!Number.isInteger(h[key]) || h[key] < 0 || h[key] > 23) problems.push(`hours.${key} must be 0-23`);
+    if (h.open >= h.close) problems.push("hours.close must be later in the day than hours.open");
+    for (const key of ["opening", "closing", "closed"] as const) if (!Array.isArray(h[key]) || h[key].length === 0 || h[key].some((l) => typeof l !== "string" || !l.trim() || l.length > 300)) problems.push(`hours.${key} must be a list of lines, up to 300 characters each`);
+    for (const key of ["book", "row", "more", "nothing", "nobody"] as const) if (typeof h[key] !== "string" || !h[key].trim() || h[key].length > 200) problems.push(`hours.${key} must be a text of at most 200 characters`);
+  }
   if (c.wrapped.enabled) {
     id("wrapped.channelId", c.wrapped.channelId);
     if (!(c.wrapped.weekday >= 0 && c.wrapped.weekday <= 6)) problems.push("wrapped.weekday must be 0 (Sunday) to 6");
@@ -318,6 +342,7 @@ export function scopeToChannels(input: BotConfig): { config: BotConfig; notes: s
   off("the guard's nagging outside the test channels", c.order.nag.enabled && !allowed.has(c.order.nag.channelId), () => (c.order.nag.enabled = false));
   off("ideas for drinks outside the test channels", c.order.suggest.enabled && !allowed.has(c.order.suggest.channelId), () => (c.order.suggest.enabled = false));
   off("best-brews outside the test channels", c.bestBrews.enabled && !allowed.has(c.bestBrews.channelId), () => (c.bestBrews.enabled = false));
+  off("the opening hours outside the test channels", c.hours.enabled && !allowed.has(c.hours.channelId), () => (c.hours.enabled = false));
   off("Café Wrapped outside the test channels", c.wrapped.enabled && !allowed.has(c.wrapped.channelId), () => (c.wrapped.enabled = false));
   off("evening topics outside the test channels", c.evening.enabled && !allowed.has(c.evening.channelId), () => (c.evening.enabled = false));
   return { config: c, notes };

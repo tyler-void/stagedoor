@@ -4,6 +4,7 @@
 import { EmbedBuilder, SlashCommandBuilder } from "discord.js";
 import type { Ctx, Feature } from "../context.ts";
 import { ACHIEVEMENTS, type AchievementStats, dayKey, daysBetween, fill } from "../logic.ts";
+import { t } from "../words.ts";
 
 function statsOf(ctx: Ctx, userId: string): AchievementStats {
   const c = ctx.config();
@@ -36,10 +37,10 @@ export async function checkAchievements(ctx: Ctx, userIds: Iterable<string>) {
       const channelId = c.achievements.channelId ?? c.beans.announceChannelId;
       const channel = channelId ? guild.channels.cache.get(channelId) : null;
       if (!channel?.isTextBased()) continue;
-      const partner = s.companions[0] ? `<@${s.companions[0].userId}>` : "someone";
-      const line = fill(a.line, { user: `${member}`, partner, days: String(s.daysAway ?? "") });
+      const partner = s.companions[0] ? `<@${s.companions[0].userId}>` : t(c, "someone");
+      const line = fill(t(c, a.line), { user: `${member}`, partner, days: String(s.daysAway ?? "") });
       await channel
-        .send({ content: `🏅 **${a.name}** unlocked! ${line}`, allowedMentions: { users: [member.id] } })
+        .send({ content: t(c, "🏅 **{badge}** unlocked! {line}", { badge: a.name, line }), allowedMentions: { users: [member.id] } })
         .catch((err) => ctx.log(`achievement: ${(err as Error).message}`));
     }
   }
@@ -53,8 +54,8 @@ export const achievements: Feature = {
     return [
       new SlashCommandBuilder()
         .setName("achievements")
-        .setDescription("Café badges: earned and still to get")
-        .addUserOption((o) => o.setName("member").setDescription("Someone else's instead"))
+        .setDescription(t(config, "Café badges: earned and still to get"))
+        .addUserOption((o) => o.setName("member").setDescription(t(config, "Someone else's instead")))
         .toJSON(),
     ];
   },
@@ -65,14 +66,14 @@ export const achievements: Feature = {
       const earned = new Map(ctx.store.achievements(user.id).map((a) => [a.key, a.at]));
       const lines = ACHIEVEMENTS.map((a) => {
         const at = earned.get(a.key);
-        return at ? `**${a.name}** · <t:${Math.floor(at / 1000)}:d>` : `🔒 ~~${a.name.replace(/^\S+\s/, "")}~~ · ${a.hint}`;
+        return at ? `**${a.name}** · <t:${Math.floor(at / 1000)}:d>` : `🔒 ~~${a.name.replace(/^\S+\s/, "")}~~ · ${t(ctx.config(), a.hint)}`;
       });
       await i.reply({
         embeds: [
           new EmbedBuilder()
             .setColor(0xc27c4e)
             .setAuthor({ name: user.displayName ?? user.username, iconURL: user.displayAvatarURL() })
-            .setTitle(`🏅 ${earned.size} of ${ACHIEVEMENTS.length} badges`)
+            .setTitle(t(ctx.config(), "🏅 {n} of {all} badges", { n: earned.size, all: ACHIEVEMENTS.length }))
             .setDescription(lines.join("\n")),
         ],
       });

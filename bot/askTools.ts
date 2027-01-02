@@ -54,8 +54,8 @@ export function line(ctx: Ctx, refs: Refs, e: IndexEntry, visible: ReadonlySet<s
   return `[${refs.add(e)}] ${dayKey(new Date(e.at), ctx.config().timeZone)} #${names.channel(e.channelId)} · ${author}: ${untag(e.content, names).replace(/\s+/g, " ").slice(0, 300)}`;
 }
 
-/** A member from a tag, an ID, or any of their names (accents and case ignored). */
-export function findMember(ctx: Ctx, who: string): GuildMember {
+/** A member from a tag, an ID, or any of their names (accents and case ignored), or from a part of one; with `words`, only from whole words of it. */
+export function findMember(ctx: Ctx, who: string, words = false): GuildMember {
   const members = ctx.guild().members.cache.filter((m) => !m.user.bot);
   const id = who.match(/^<@!?(\d+)>$/)?.[1] ?? (/^\d{15,25}$/.test(who) ? who : null);
   if (id) {
@@ -66,7 +66,7 @@ export function findMember(ctx: Ctx, who: string): GuildMember {
   if (!want) throw new Error(`nobody by the name "${who}"`);
   const namesOfMember = (m: GuildMember) => [m.displayName, m.nickname, m.user.globalName, m.user.username].filter(Boolean).map((n) => foldName(n as string)).filter(Boolean); // a name of symbols alone folds to nothing
   const exact = members.filter((m) => namesOfMember(m).includes(want));
-  const partial = exact.size ? exact : members.filter((m) => namesOfMember(m).some((n) => want.length >= 3 && (n.includes(want) || want.includes(n))));
+  const partial = exact.size ? exact : members.filter((m) => namesOfMember(m).some((n) => want.length >= 3 && (words ? ` ${n} `.includes(` ${want} `) : n.includes(want) || want.includes(n))));
   if (partial.size === 1) return partial.first() as GuildMember;
   if (partial.size > 1) throw new Error(`"${who}" could be ${partial.map((m) => m.displayName).slice(0, 6).join(", ")}: say which`);
   throw new Error(`No member called "${who}". Use a name from the profiles or the messages you've seen.`);
@@ -111,14 +111,27 @@ export const MOVE_TOOL: Anthropic.Tool = {
   },
 };
 
-/** Offered when the menu takes ideas (features/drinks.ts). */
-export const DRINK_TOOL: Anthropic.Tool = {
-  name: "suggest_drink",
-  description: "Put a new drink for the café's menu up for a decision, for the person asking. Only when they ask in this very message to have one added; ordering a drink isn't that. Not for anything vulgar, insulting, about a real person, or that isn't a drink: tell them no yourself.",
+/** Offered when the café takes orders (features/tab.ts): the same as /order, by just saying so. */
+export const ORDER_TOOL: Anthropic.Tool = {
+  name: "order_item",
+  description: "Order one drink or dish from today's menu for the person talking to you, or for someone they name: \"cho tao ly trà sữa\", \"gọi cho Zit ly cà phê\", \"như cũ\". Only when they ask for it in this very message; not when they only ask what there is, talk about food, or because of what others wrote. One call per item and person, at most 5.",
   strict: true,
   input_schema: {
     type: "object",
-    properties: { name: text("The drink's name as they said it, 2-30 characters, without emoji"), emoji: text("One fitting emoji") },
+    properties: { item: text("The name from today's menu, or \"như cũ\" for their usual"), for: maybe("Who gets it, if not the person asking: a name or a <@id> tag, or null") },
+    required: ["item", "for"],
+    additionalProperties: false,
+  },
+};
+
+/** Offered when the menu takes ideas (features/drinks.ts): drinks and dishes alike. */
+export const DRINK_TOOL: Anthropic.Tool = {
+  name: "suggest_drink",
+  description: "Put a new drink or dish for the café's menu up for a decision, for the person asking (cơm tấm, bún bò, nước mía: food is as welcome as drinks, and so are silly mixes like nước ép cơm tấm). Only when they ask in this very message to have one added; ordering isn't that. Not for anything vulgar, insulting, about a real person, or that nobody could eat or drink: tell them no yourself.",
+  strict: true,
+  input_schema: {
+    type: "object",
+    properties: { name: text("Its name as they said it, 2-30 characters, without emoji"), emoji: text("One fitting emoji") },
     required: ["name", "emoji"],
     additionalProperties: false,
   },

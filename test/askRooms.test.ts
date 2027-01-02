@@ -20,7 +20,7 @@ mock.module("../bot/ai.ts", () => ({
     return { text: await call(run), calls: 0 };
   },
 }));
-const { barista, calledWith, ordersMove, selfKnowledge } = await import("../bot/features/barista.ts");
+const { untagged, barista, calledWith, ordersMove, selfKnowledge } = await import("../bot/features/barista.ts");
 const { bestBrews } = await import("../bot/features/bestBrews.ts");
 
 beforeEach(() => {
@@ -631,4 +631,99 @@ test("saying hello to the bot clocks in once, and says so even when it's asleep"
   s.store.setCheckin("ben", "2020-01-01", 1);
   const late = await chat(s, `<@${BOT}> alo`, { settings: { perUserPerHour: 0 } });
   expect(late.replies).toEqual([{ content: expect.stringContaining("😴\n-# ☕ <@ben> clocked in"), allowedMentions: { parse: [] } }]);
+});
+
+test("an answer doesn't start or end with the tag of whoever asked; others' tags stay", () => {
+  expect(untagged("<@1>, đi đâu đó", "1")).toBe("đi đâu đó");
+  expect(untagged("Ờ, tao nghe, <@1>.", "1")).toBe("Ờ, tao nghe.");
+  expect(untagged("<@1> Đuổi đi sếp.", "1")).toBe("Đuổi đi sếp.");
+  for (const kept of ["<@2> với <@1> đang ngồi", "Ngồi lâu nhất tuần này là <@1>.", "<@1> là người ngồi lâu nhất", "<@1> với <@2> đang ngồi ở Bar", "Ly đó <@2> mua cho <@1>", "<@1>!"]) expect(untagged(kept, "1")).toBe(kept);
+});
+
+test("he's told the day, and what the person asked about wrote and was told, but nothing of someone who asked to be forgotten", async () => {
+  const s = server();
+  s.ctx.now = () => new Date("2026-12-30T20:30:00Z"); // past midnight in Vietnam
+  const c = s.ctx.config();
+  s.ctx.config = () => ({ ...c, timeZone: "Asia/Ho_Chi_Minh", nicknames: { ...c.nicknames, format: "đẹp trai {n}" }, valorant: { ...c.valorant, enabled: true } });
+  Object.assign(s.guild.members.cache.get("ann").user, { globalName: "Đạt Vũ" });
+  s.guild.members.cache.get("ann").nickname = "đẹp trai 9"; // somebody else's name tomorrow
+  const say = (messageId: string, authorId: string, content: string, channelId = "1") => s.store.indexMessage({ messageId, channelId, authorId, author: authorId, at: 1000 + Number(messageId), content });
+  say("11", "ann", "tao hứa cuối năm leo Immortal");
+  say("12", "ann", "ok");
+  say("13", "bot", "@Đạt Vũ nợ quán hai ly cà phê"); // as the index keeps a tag
+  say("15", "bot", "Đạt Vũ bị trừ lương", "3");
+  for (let n = 100; n < 160; n++) say(String(n), "bot", `@Đạt Vũ ơi ${n}`); // short calls don't crowd out the stories
+  for (let n = 200; n < 260; n++) say(String(n), "puuid", `Đạt Vũ#VN1 played Jett on Ascent, won 13-${n}`, "valorant");
+  say("16", "bot", "đẹp trai 9 hồi đó là đứa khác");
+  say("14", "ann", "bí mật trong phòng nhân viên", "3");
+  const all = (await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all;
+  expect(all).toMatch(/Thursday,? 31 December 2026(,| at) 03:30/);
+  const about = all.slice(all.indexOf("Written by <@ann>"));
+  expect(about).toContain("leo Immortal");
+  const part = about.slice(0, about.indexOf("Latest messages"));
+  expect(part).toContain("nợ quán hai ly");
+  expect(part).not.toMatch(/: ok\n|bí mật|trừ lương|đứa khác|ơi 1|Ascent/);
+  s.store.setOptOut("ann", true);
+  expect((await chat(s, `<@${BOT}> ann hồi đó ra sao chú`)).all).not.toContain("Written by");
+  s.store.setOptOut("ann", false);
+});
+
+test("ordering by saying it: for oneself, for a friend, the usual; the menu's line goes under the answer, and what isn't there isn't ordered", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  const on = { ...c, order: { ...c.order, enabled: true, menu: { "🧋 Trà sữa": ["{drink} cho {for}"], "☕ Cà phê sữa đá": ["{drink} cho {for}"], "🥥 Cà phê dừa": ["{drink} cho {for}"] } } };
+  s.ctx.config = () => on;
+  const heard: string[] = [];
+  const orders = (...list: [string, string | null][]) => { heard.length = 0; call = async (run) => { for (const [item, who] of list) heard.push(await run("order_item", { item, for: who }).catch((e: Error) => e.message)); return "có liền"; }; };
+  const tab = () => s.store.ordersSince(0).map((o) => [o.by, o.for, o.drink, o.channelId]);
+  orders(["tra sua", null]);
+  const mine = (await chat(s, `<@${BOT}> cho tao ly trà sữa`)).replies[0];
+  expect(offered).toContain("order_item");
+  expect(mine.content).toStartWith("có liền\n🧋 Trà sữa cho <@ben>");
+  expect([tab(), mine.allowedMentions]).toEqual([[["ben", "ben", "🧋 Trà sữa", "1"]], { parse: [], repliedUser: true }]);
+  orders(["cà phê dừa", "ann"], ["cà phê", null], ["bia", null], ["như cũ", null], ["trà sữa", "nobody"]);
+  const mixed = (await chat(s, `<@${BOT}> mua cho ann ly cà phê dừa`)).replies[0];
+  expect(mixed.allowedMentions.users).toEqual(["ann"]);
+  expect(tab()).toHaveLength(2);
+  expect(tab()[0]).toEqual(["ben", "ann", "🥥 Cà phê dừa", "1"]);
+  expect(heard[1]).toContain("which one");
+  expect(heard[2]).toContain("isn't on today's menu");
+  expect(heard[3]).toContain("no usual yet");
+  expect(heard[4]).toContain("No member called");
+  orders(["trà sữa", "anniversary"]); // half of a name isn't ann
+  await chat(s, `<@${BOT}> trà sữa cho anniversary`);
+  expect([heard[0], tab().length]).toEqual([expect.stringContaining("No member called"), 2]);
+  for (let n = 0; n < 3; n++) s.store.addOrder({ at: Date.now() - 5000 - n, by: "ann", for: "ann", drink: "🧋 Trà sữa", channelId: "3" });
+  orders(["như cũ", null]); // ordered in the staff room: not for everybody's eyes
+  await chat(s, `<@${BOT}> như cũ`, { author: "ann" });
+  expect(heard[0]).toContain("no usual yet");
+  for (let n = 0; n < 3; n++) s.store.addOrder({ at: Date.now() - 1000 - n, by: "ben", for: "ben", drink: "☕ Cà phê sữa đá", channelId: "1" });
+  orders(["Như cũ", null], ...Array.from({ length: 5 }, () => ["trà sữa", null] as [string, null]));
+  await chat(s, `<@${BOT}> như cũ`);
+  expect(heard[0]).toContain("☕ Cà phê sữa đá");
+  expect(heard[5]).toContain("enough");
+  // It breaks after the order: the order stands and is said.
+  const before = tab().length;
+  call = async (run) => { await run("order_item", { item: "trà sữa", for: null }); throw new Error("overloaded"); };
+  expect((await chat(s, `<@${BOT}> trà sữa nữa`)).replies[0].content).toContain("Trà sữa cho <@ben>");
+  expect(tab()).toHaveLength(before + 1);
+  on.order.enabled = false;
+  await chat(s, `<@${BOT}> trà sữa`);
+  expect(offered).not.toContain("order_item");
+});
+
+test("he knows every way to order: by telling him, from a list, and by the buttons where there are any", async () => {
+  const s = server();
+  const c = s.ctx.config();
+  const on = (nag: boolean) => ({ ...c, order: { ...c.order, enabled: true, menu: { Tea: ["x"] }, nag: { ...c.order.nag, enabled: nag, channelId: "1" } } });
+  s.ctx.config = () => on(true);
+  const all = (await chat(s, `<@${BOT}> có nút không chú`)).all;
+  expect(all).toContain("telling you what they'd like, or /order");
+  expect(all).toContain("/order shows a list to pick from, and your reminders in <#1> have the menu as buttons");
+  expect(all).toContain("Never just say there are no buttons");
+  s.ctx.config = () => on(false);
+  expect((await chat(s, `<@${BOT}> có nút không chú`)).all).not.toContain("have the menu as buttons");
+  s.ctx.config = () => ({ ...on(true), order: { ...on(true).order, enabled: false } });
+  const closed = (await chat(s, `<@${BOT}> có nút không chú`)).all;
+  for (const gone of ["no buttons", "/order has the whole menu", "as buttons"]) expect(closed).not.toContain(gone);
 });

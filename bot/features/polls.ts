@@ -9,6 +9,7 @@ import { z } from "zod";
 import { AiUnavailable, aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
 import { cleanOption, cut, MAX_POLL_OPTIONS, POLL_OPTION_LENGTH, pollBar, sameAnswer } from "../logic.ts";
+import { t } from "../words.ts";
 import type { Poll } from "../store.ts";
 
 /** Why an answer is turned down. The words are ours: the AI only picks one, so nothing typed into the form can make the bot say something. */
@@ -37,18 +38,18 @@ function render(ctx: Ctx, poll: Poll) {
   const top = Math.max(0, ...poll.options.map((o) => o.votes));
   const lines = poll.options.map((o, n) => {
     const won = poll.closed && top > 0 && o.votes === top ? " 🏆" : "";
-    return `**${n + 1}.** ${escapeMarkdown(o.text)}${won}${o.addedBy ? ` · added by <@${o.addedBy}>` : ""}\n${pollBar(o.votes, total)} ${o.votes}`;
+    return `**${n + 1}.** ${escapeMarkdown(o.text)}${won}${o.addedBy ? ` · ${t(ctx.config(), "added by {user}", { user: `<@${o.addedBy}>` })}` : ""}\n${pollBar(o.votes, total)} ${o.votes}`;
   });
   const ends = Math.floor(poll.endsAt / 1000);
   const embed = new EmbedBuilder()
     .setColor(0xc27c4e)
     .setTitle(cut(poll.question, 256))
-    .setDescription([lines.join("\n"), `-# ${total} vote${total === 1 ? "" : "s"} · ${poll.closed ? "closed" : `closes <t:${ends}:R>`}`].join("\n\n"));
+    .setDescription([lines.join("\n"), `-# ${t(ctx.config(), total === 1 ? "{n} vote" : "{n} votes", { n: total })} · ${poll.closed ? t(ctx.config(), "closed") : t(ctx.config(), "closes {when}", { when: `<t:${ends}:R>` })}`].join("\n\n"));
   const vote = poll.options.map((o, n) => new ButtonBuilder().setCustomId(`poll:${o.id}`).setLabel(cut(`${n + 1}. ${o.text}`, 80)).setStyle(ButtonStyle.Secondary));
   const rows: ActionRowBuilder<ButtonBuilder>[] = [];
   for (let i = 0; i < vote.length; i += 5) rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(vote.slice(i, i + 5)));
   if (canAddOptions(ctx) && poll.options.length < MAX_POLL_OPTIONS) {
-    rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId("poll:add").setLabel("Add your own").setEmoji("➕").setStyle(ButtonStyle.Primary)));
+    rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId("poll:add").setLabel(t(ctx.config(), "Add your own")).setEmoji("➕").setStyle(ButtonStyle.Primary)));
   }
   return { embeds: [embed], components: poll.closed ? [] : rows, allowedMentions: { parse: [] as never[] } };
 }
@@ -73,8 +74,8 @@ async function openPoll(ctx: Ctx, i: ButtonInteraction | ModalSubmitInteraction)
   if (poll?.closed && i.isButton()) {
     // The buttons should be gone: an update that arrived late put them back. Draw the final board again.
     await i.update(render(ctx, poll));
-    await i.followUp({ content: "☕ This poll is closed.", flags: MessageFlags.Ephemeral });
-  } else await whisper(i, "☕ This poll is closed.");
+    await i.followUp({ content: t(ctx.config(), "☕ This poll is closed."), flags: MessageFlags.Ephemeral });
+  } else await whisper(i, t(ctx.config(), "☕ This poll is closed."));
   return null;
 }
 
@@ -105,15 +106,15 @@ export const polls: Feature = {
       const poll = await openPoll(ctx, i);
       if (!poll) return;
       if (value === "add") {
-        if (hasAdded(poll, i.user.id)) return void (await whisper(i, ALREADY));
+        if (hasAdded(poll, i.user.id)) return void (await whisper(i, t(ctx.config(), ALREADY)));
         await i.showModal(
           new ModalBuilder()
             .setCustomId("poll:add")
-            .setTitle("Add your own answer")
+            .setTitle(t(ctx.config(), "Add your own answer"))
             .addLabelComponents(
               new LabelBuilder()
-                .setLabel("Your answer")
-                .setDescription("The barista reads it before it goes up.")
+                .setLabel(t(ctx.config(), "Your answer"))
+                .setDescription(t(ctx.config(), "The barista reads it before it goes up."))
                 .setTextInputComponent(new TextInputBuilder().setCustomId("answer").setStyle(TextInputStyle.Short).setMinLength(1).setMaxLength(POLL_OPTION_LENGTH).setRequired(true)),
             ),
         );
@@ -129,14 +130,14 @@ export const polls: Feature = {
     async run(ctx, i) {
       const poll = await openPoll(ctx, i);
       if (!poll) return;
-      if (hasAdded(poll, i.user.id)) return void (await whisper(i, ALREADY)); // a second form, opened before
+      if (hasAdded(poll, i.user.id)) return void (await whisper(i, t(ctx.config(), ALREADY))); // a second form, opened before
       const cleaned = cleanOption(i.fields.getTextInputValue("answer"));
-      if (!cleaned.ok) return void (await whisper(i, `☕ Not that one: ${cleaned.why}.`));
+      if (!cleaned.ok) return void (await whisper(i, t(ctx.config(), "☕ Not that one: {why}.", { why: t(ctx.config(), cleaned.why, { n: POLL_OPTION_LENGTH }) })));
       const text = cleaned.text;
-      if (poll.options.some((o) => sameAnswer(o.text, text))) return void (await whisper(i, `☕ Not that one: ${REFUSALS.duplicate}.`));
+      if (poll.options.some((o) => sameAnswer(o.text, text))) return void (await whisper(i, t(ctx.config(), "☕ Not that one: {why}.", { why: t(ctx.config(), REFUSALS.duplicate) })));
       const key = `${poll.messageId}:${i.user.id}`;
-      if ((tries.get(key) ?? 0) >= TRIES) return void (await whisper(i, "☕ That's enough tries for this poll. Catch the next one!"));
-      if (!canAddOptions(ctx) || !aiReady(ctx)) return void (await whisper(i, "☕ The barista is on break and can't read new answers right now. Try again later!"));
+      if ((tries.get(key) ?? 0) >= TRIES) return void (await whisper(i, t(ctx.config(), "☕ That's enough tries for this poll. Catch the next one!")));
+      if (!canAddOptions(ctx) || !aiReady(ctx)) return void (await whisper(i, t(ctx.config(), "☕ The barista is on break and can't read new answers right now. Try again later!")));
       tries.set(key, (tries.get(key) ?? 0) + 1);
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       let refusal: Refusal | null;
@@ -148,18 +149,18 @@ export const polls: Feature = {
         if (!answered) tries.set(key, Math.max(0, (tries.get(key) ?? 1) - 1));
         // Only the error's kind: its message can quote the AI's reply, which can quote the answer.
         ctx.log(`polls: an answer couldn't be checked, so it isn't shown (${err instanceof AiUnavailable ? err.message : (err as Error).name})`);
-        await i.editReply("☕ The barista couldn't read that just now, so it isn't up. Try again in a moment.");
+        await i.editReply(t(ctx.config(), "☕ The barista couldn't read that just now, so it isn't up. Try again in a moment."));
         return;
       }
       if (refusal) {
         ctx.log(`polls: turned down an answer from ${i.user.username}: ${refusal}`);
-        await i.editReply(`☕ Not that one: ${REFUSALS[refusal]}.`);
+        await i.editReply(t(ctx.config(), "☕ Not that one: {why}.", { why: t(ctx.config(), REFUSALS[refusal]) }));
         return;
       }
       // The check took a moment: the poll may have closed or filled up meanwhile.
       const added = ctx.store.addPollOption(poll.messageId, text, i.user.id, ctx.now().getTime(), MAX_POLL_OPTIONS);
-      if (added === "duplicate") return void (await i.editReply(`☕ Not that one: ${REFUSALS.duplicate}.`));
-      if (added === "late") return void (await i.editReply("☕ Too late: the poll closed or filled up while the barista was reading."));
+      if (added === "duplicate") return void (await i.editReply(t(ctx.config(), "☕ Not that one: {why}.", { why: t(ctx.config(), REFUSALS.duplicate) })));
+      if (added === "late") return void (await i.editReply(t(ctx.config(), "☕ Too late: the poll closed or filled up while the barista was reading.")));
       const now = ctx.store.poll(poll.messageId);
       try {
         if (now) await i.message?.edit(render(ctx, now));
@@ -167,7 +168,7 @@ export const polls: Feature = {
         ctx.log(`polls: an answer is in, but the message didn't redraw (the next vote does it): ${(err as Error).message}`);
       }
       ctx.log(`polls: ${i.user.username} added an answer`);
-      await i.editReply(`☕ It's up, with your vote on it: **${escapeMarkdown(text)}**`);
+      await i.editReply(t(ctx.config(), "☕ It's up, with your vote on it: **{answer}**", { answer: escapeMarkdown(text) }));
     },
   },
 

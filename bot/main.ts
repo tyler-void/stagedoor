@@ -20,6 +20,7 @@ import { cafe } from "./features/cafe.ts";
 import { drinks, menuOf } from "./features/drinks.ts";
 import { evening } from "./features/evening.ts";
 import { gameRoles } from "./features/gameRoles.ts";
+import { hours } from "./features/hours.ts";
 import { lastOutFeature } from "./features/lastOut.ts";
 import { nicknames } from "./features/nicknames.ts";
 import { polls } from "./features/polls.ts";
@@ -32,8 +33,9 @@ import { table } from "./features/table.ts";
 import { valorant } from "./features/valorant.ts";
 import { wrapped } from "./features/wrapped.ts";
 import { Store } from "./store.ts";
+import { t } from "./words.ts";
 
-const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, table, scarf, wrapped, evening, polls, status, tab, drinks, lastOutFeature, roomLine];
+const FEATURES: Feature[] = [beans, achievements, rooms, gameRoles, bestBrews, cafe, nicknames, valorant, barista, table, scarf, wrapped, evening, polls, status, tab, drinks, lastOutFeature, roomLine, hours];
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
@@ -109,7 +111,7 @@ client.on(Events.InteractionCreate, async (i) => {
   if (i.guildId !== config.guildId) return;
   const parentId = i.channel && "parentId" in i.channel ? i.channel.parentId : null;
   if (!inScope(config, i.channelId, parentId)) {
-    if (i.isRepliable()) await i.reply({ content: `🧪 This is a test bot: it only works in ${config.onlyChannels.map((id) => `<#${id}>`).join(", ")}.`, flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (i.isRepliable()) await i.reply({ content: t(config, "🧪 This is a test bot: it only works in {channels}.", { channels: config.onlyChannels.map((id) => `<#${id}>`).join(", ") }), flags: MessageFlags.Ephemeral }).catch(() => {});
     return;
   }
   try {
@@ -127,7 +129,7 @@ client.on(Events.InteractionCreate, async (i) => {
     }
   } catch (err) {
     log(`interaction ${i.isChatInputCommand() ? `/${i.commandName}` : i.id}: ${(err as Error).message}`);
-    if (i.isRepliable() && !i.replied && !i.deferred) await i.reply({ content: "Something spilled behind the counter. Try again in a moment.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (i.isRepliable() && !i.replied && !i.deferred) await i.reply({ content: t(config, "Something spilled behind the counter. Try again in a moment."), flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 });
 
