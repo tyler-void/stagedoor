@@ -82,7 +82,7 @@ Everything is switched on, and pointed at roles and channels, in one settings fi
 | `voice` | Counts time in voice, for people who can hear and aren't alone in the channel |
 | `beans` | Coffee beans for chatting (once a minute), voice time and a daily `/checkin` streak. Beans over the last 30 days set a rank role, which the bot gives and, after its first 30 days watching, takes away. `/beans`, `/leaderboard` |
 | `voiceRooms` | Join the lobby channel and get a voice room of your own, deleted once it's empty |
-| `roomLine` | The line under a voice room's name says what's on its table: "3 cà phê sữa đá, 1 trà sữa, ngồi từ 21h". A cup lands where the person it was served to sits and stays until the room is empty. Drinks only, no names, and only those ordered where everyone who sees the room can read. What people write there themselves is never touched. Needs Set Voice Channel Status and Manage Channels |
+| `roomLine` | The line under a voice room's name says what's on its table: "3 cà phê sữa đá, 1 trà sữa, ngồi từ 21h". A cup lands where the person it was served to sits and stays until the room is empty. Drinks only, no names, and only those ordered where everyone who sees the room can read. From `crowd.people` on it says that another stool came out. What people write there themselves is never touched. Needs Set Voice Channel Status and Manage Channels |
 | `gameRoles` | A message with a button per game: press to get that game's ping role |
 | `bestBrews` | Messages with enough ☕ reactions are copied to a hall-of-fame channel |
 | `greeter` | A random welcome line for each new member |
