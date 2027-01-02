@@ -762,3 +762,20 @@ test("a question taken back while he's thinking, deleted or edited, isn't kept; 
   for (const f of handlers.messageUpdate!) f(null, { id: `m${next - 1}`, partial: true, editedTimestamp: 5 });
   expect(kept()).toEqual([]);
 });
+
+test("a message edited down to nothing, or deleted with many others, leaves no old wording behind", async () => {
+  const s = server();
+  const handlers: Record<string, ((...a: any[]) => void)[]> = {};
+  call = async () => "ừ";
+  await chat(s, `<@${BOT}> chào chú`, { on: (e: string, f: any) => void (handlers[e] ??= []).push(f) });
+  const fire = (e: string, ...a: any[]) => { for (const f of handlers[e]!) f(...a); };
+  const old = (id: string, content = "con thất tình rồi") => s.store.indexMessage({ messageId: id, channelId: "1", authorId: "ben", author: "ben", at: 5, content });
+  const left = () => s.store.messagesBetween(["1"], 0, 10, 1, 50).map((m) => m.messageId).sort();
+  for (const id of ["e1", "e2", "d1", "d2", "stays"]) old(id);
+  const to = (id: string, content: string, editedTimestamp: number | null) => ({ id, content, editedTimestamp, partial: false, guildId: s.guild.id, channelId: "1", channel: s.guild.channels.cache.get("1"), author: { id: "ben", username: "ben", bot: false }, member: { displayName: "ben" }, embeds: [], attachments: new Map(), createdTimestamp: 5, system: false });
+  fire("messageUpdate", null, to("e1", ".", 9));
+  fire("messageUpdate", null, to("e2", ".", null)); // a link's preview, no edit
+  expect(left()).toEqual(["d1", "d2", "e2", "stays"]);
+  fire("messageDeleteBulk", new Map([["d1", { id: "d1" }], ["d2", { id: "d2" }]]));
+  expect(left()).toEqual(["e2", "stays"]);
+});

@@ -886,13 +886,17 @@ export const barista: Feature = {
       else satDown.delete(now.id);
     });
     ctx.client.on(Events.MessageUpdate, (_old, m) => {
-      if (!m.partial) keep(ctx, m);
       if (m.editedTimestamp) takeBack(ctx, m.id);
+      if (m.partial) return;
+      if (m.editedTimestamp) ctx.store.unindexMessage(m.id); // edited down to ".", it's too short to keep, and the old wording mustn't stay
+      keep(ctx, m);
     });
-    ctx.client.on(Events.MessageDelete, (m: Message | PartialMessage) => {
-      ctx.store.unindexMessage(m.id);
-      takeBack(ctx, m.id);
-    });
+    const gone = (id: string) => {
+      ctx.store.unindexMessage(id);
+      takeBack(ctx, id);
+    };
+    ctx.client.on(Events.MessageDelete, (m: Message | PartialMessage) => gone(m.id));
+    ctx.client.on(Events.MessageBulkDelete, (all) => all.forEach((m) => gone(m.id)));
   },
 
   async sync(ctx) {
