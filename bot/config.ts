@@ -87,6 +87,8 @@ export interface BotConfig {
     language: string;
     ask: { enabled: boolean; /** Also answer in the chat when someone tags the bot or replies to such an answer; the same limits. */ mentions: boolean; perUserPerHour: number; snippets: number; /** When the bot isn't sure an administrator ordered people moved: {user}, {people}, {room}. */ confirmMove: { ask: string; yes: string; no: string; notYours: string; dropped: string; gone: string } };
     /** Messages kept, on this server only, so /ask can find them. Off-limits channels are never kept. keepDays and backfillPerChannel: 0 = no limit (the whole history). */
+    /** The notebook: a few notes per member, written at `hour` from what they said themselves where every reader of `channelId` can read. Each goes after `days`, unless it came up again. */
+    memory: { enabled: boolean; channelId: string; perPerson: number; days: number; hour: number };
     index: { enabled: boolean; excludeChannels: string[]; includeBots: string[]; keepDays: number; backfillPerChannel: number };
   };
 }
@@ -157,6 +159,7 @@ const DEFAULTS: BotConfig = {
     persona: "You are the barista of a cosy online café, a Discord server for a group of friends. You're warm, a little cheeky, and brief.",
     language: "English",
     ask: { enabled: true, mentions: false, perUserPerHour: 10, snippets: 20, confirmMove: { ask: "{user}, move {people} to {room}?", yes: "Move them", no: "No", notYours: "Not your call.", dropped: "Nobody moved.", gone: "Too late: ask me again." } },
+    memory: { enabled: false, channelId: "", perPerson: 8, days: 60, hour: 5 },
     index: { enabled: true, excludeChannels: [], includeBots: [], keepDays: 0, backfillPerChannel: 0 },
   },
 };
@@ -298,6 +301,14 @@ export function parseConfig(input: unknown, options: { scope?: boolean } = {}): 
     if (!["low", "medium", "high"].includes(c.ai.effort)) problems.push("ai.effort must be low, medium or high");
     c.ai.index.excludeChannels.forEach((x, i) => id(`ai.index.excludeChannels[${i}]`, x));
     c.ai.index.includeBots.forEach((x, i) => id(`ai.index.includeBots[${i}]`, x));
+    const mem = c.ai.memory;
+    if (!isPlain(mem)) problems.push("ai.memory must be an object");
+    else if (mem.enabled) {
+      id("ai.memory.channelId", mem.channelId);
+      if (!(Number.isInteger(mem.perPerson) && mem.perPerson >= 1 && mem.perPerson <= 12)) problems.push("ai.memory.perPerson must be 1 to 12");
+      if (!(mem.days >= 1)) problems.push("ai.memory.days must be 1 or more");
+      if (!(Number.isInteger(mem.hour) && mem.hour >= 0 && mem.hour <= 23)) problems.push("ai.memory.hour must be 0-23");
+    }
     if (!(c.ai.index.keepDays >= 0) || !(c.ai.index.backfillPerChannel >= 0)) problems.push("ai.index.keepDays and backfillPerChannel must be 0 (no limit) or more");
   }
   if (c.status.enabled) for (const key of ["busy", "empty"] as const) if (!Array.isArray(c.status[key]) || c.status[key].length === 0 || c.status[key].some((l) => typeof l !== "string" || !l.trim())) problems.push(`status.${key} needs at least one line of text`);
@@ -343,6 +354,7 @@ export function scopeToChannels(input: BotConfig): { config: BotConfig; notes: s
   off("ideas for drinks outside the test channels", c.order.suggest.enabled && !allowed.has(c.order.suggest.channelId), () => (c.order.suggest.enabled = false));
   off("best-brews outside the test channels", c.bestBrews.enabled && !allowed.has(c.bestBrews.channelId), () => (c.bestBrews.enabled = false));
   off("the opening hours outside the test channels", c.hours.enabled && !allowed.has(c.hours.channelId), () => (c.hours.enabled = false));
+  off("the notebook outside the test channels", c.ai.memory.enabled && !allowed.has(c.ai.memory.channelId), () => (c.ai.memory.enabled = false));
   off("Café Wrapped outside the test channels", c.wrapped.enabled && !allowed.has(c.wrapped.channelId), () => (c.wrapped.enabled = false));
   off("evening topics outside the test channels", c.evening.enabled && !allowed.has(c.evening.channelId), () => (c.evening.enabled = false));
   return { config: c, notes };

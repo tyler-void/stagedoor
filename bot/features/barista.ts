@@ -37,7 +37,7 @@ function textOf(m: Message): string {
  * Whether a channel's messages may be kept: not excluded itself, nor its parent (a thread's channel
  * or forum, a channel's category) nor that parent's category, not age-restricted, and (for a test bot) in its channels.
  */
-function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel): boolean {
+export function channelAllowed(ctx: Ctx, channel: AnyThreadChannel | GuildBasedChannel): boolean {
   if (!inScope(ctx.config(), channel.id, channel.parentId)) return false; // a test bot keeps to its channels
   const ex = ctx.config().ai.index.excludeChannels;
   const parent = channel.parent;
@@ -264,6 +264,7 @@ export function selfKnowledge(ctx: Ctx): string {
     c.voiceRooms.enabled && c.voiceRooms.lobbyChannelId && `joining <#${c.voiceRooms.lobbyChannelId}>: a voice room of one's own; whoever opens one may rename it and move or mute people in it by hand`,
     c.gameRoles.enabled && `<#${c.gameRoles.channelId}>: pick games to be pinged for`,
     c.ai.index.enabled && "/forget-me and /remember-me: whether you keep someone's messages",
+    c.ai.memory.enabled && "/so-tay: the few notes you've begun to write about someone, for that person to read, erase or opt out of (in these first weeks the server's owner reads them too, to check them). You can't look into the notebook while talking yet",
   ].filter(Boolean);
   const alone = [
     c.beans.enabled && `count ${c.voice.enabled ? "voice time and " : ""}messages into beans, and give the café ranks`,
@@ -704,7 +705,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
   const answer = untagged(text, q.userId);
   // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
   if (!uncited(answer)) throw new Error("an empty answer");
-  if (!ctx.store.isOptedOut(q.userId)) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer });
+  if (!ctx.store.isOptedOut(q.userId) && !(q.chat && takenBack.has(q.chat.messageId))) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer, messageId: q.chat?.messageId ?? null });
   const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
   const sources = cited.map((n) => {
     const h = refs.list[n - 1]!;
@@ -736,6 +737,14 @@ const JUST_MS = 10 * 60_000;
 
 /** What counts as calling the bot: its own tag, or that of its role of the same name, which Discord's list may pick. */
 const tagsOf = (ctx: Ctx): string[] => [ctx.client.user.id, ctx.guild().members.me?.roles.botRole?.id].filter((id): id is string => Boolean(id));
+
+/** Messages deleted or edited a while ago: a question may be taken back while he's still thinking about it, and then isn't kept. */
+const takenBack = new Set<string>();
+function takeBack(ctx: Ctx, messageId: string): void {
+  ctx.store.dropMadeFrom(messageId);
+  takenBack.add(messageId);
+  if (takenBack.size > 1000) takenBack.delete(takenBack.values().next().value as string);
+}
 
 /** The bot's own chat replies, so an answer to one goes on with the conversation without a tag. */
 const said = new Set<string>();
@@ -877,9 +886,17 @@ export const barista: Feature = {
       else satDown.delete(now.id);
     });
     ctx.client.on(Events.MessageUpdate, (_old, m) => {
-      if (!m.partial) keep(ctx, m);
+      if (m.editedTimestamp) takeBack(ctx, m.id);
+      if (m.partial) return;
+      if (m.editedTimestamp) ctx.store.unindexMessage(m.id); // edited down to ".", it's too short to keep, and the old wording mustn't stay
+      keep(ctx, m);
     });
-    ctx.client.on(Events.MessageDelete, (m: Message | PartialMessage) => ctx.store.unindexMessage(m.id));
+    const gone = (id: string) => {
+      ctx.store.unindexMessage(id);
+      takeBack(ctx, id);
+    };
+    ctx.client.on(Events.MessageDelete, (m: Message | PartialMessage) => gone(m.id));
+    ctx.client.on(Events.MessageBulkDelete, (all) => all.forEach((m) => gone(m.id)));
   },
 
   async sync(ctx) {
