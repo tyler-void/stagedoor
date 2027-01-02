@@ -99,7 +99,7 @@ test("staying out: nothing read, what was there is gone; /forget-me, a deleted a
   expect([c.texts("ben"), c.texts("ann").length]).toEqual([[], 2]);
   await c.press("ben", "note:in");
   c.store.unindexMessage("4");
-  c.store.dropNotesFrom("2");
+  c.store.dropMadeFrom("2");
   expect(c.texts("ann")).toEqual([]);
   c.pass(24 * HOUR);
   c.say("5", "ben", "biển lần nữa nha"); c.say("6", "ann", "biển thì cũng được");
@@ -118,18 +118,20 @@ test("no note names anybody else, by any of their names; what sounds like a name
   const c = cafe();
   Object.assign(c.guild.members.cache.get("ann"), { displayName: "đẹp trai 9" });
   Object.assign(c.guild.members.cache.get("ann").user, { globalName: "Cá" });
-  const tries = ["rủ ann đi nhậu hoài", "nói đẹp trai 9 xấu trai", "ghen với cá trong quán", "thích cà phê hơn trà", "tự khen ben đẹp trai"];
+  c.guild.members.cache.set("thai", { ...c.guild.members.cache.get("ann"), id: "thai", displayName: "Minh Thái", user: { id: "thai", username: "mt99", globalName: null, bot: false } });
+  c.guild.memberCount = 4;
+  const tries = ["rủ ann đi nhậu hoài", "nói đẹp trai 9 xấu trai", "ghen với cá trong quán", "thích cà phê hơn trà", "tự khen ben đẹp trai", "rủ Thái đi nhậu", "ăn đồ thái hoài", "thua Trai hoài"];
   c.say("1", "ben", "một câu đủ dài để đọc");
   propose = () => ({ notes: tries.map((note) => ({ line: 1, note })), again: [] });
   await writeNotes(c.ctx);
-  expect(c.texts("ben")).toEqual(["thích cà phê hơn trà", "tự khen ben đẹp trai"]);
+  expect(c.texts("ben")).toEqual(["thích cà phê hơn trà", "tự khen ben đẹp trai", "ăn đồ thái hoài"]);
   const log = c.log.join();
-  expect(log).toContain("2 kept");
+  expect(log).toContain("3 kept");
   expect(log).not.toContain("cà phê"); // the log counts, it doesn't tell
 });
 
 test("while the AI is thinking: opted out, forgotten or deleted means no note; a message deleted before the night isn't read", async () => {
-  for (const change of [(c: any) => c.press("ben", "note:out"), (c: any) => c.store.setOptOut("ben", true), (c: any) => c.store.unindexMessage("1"), (c: any) => c.guild.members.cache.delete("ben")]) {
+  for (const change of [(c: any) => c.press("ben", "note:out"), (c: any) => c.store.setOptOut("ben", true), (c: any) => c.store.unindexMessage("1"), (c: any) => c.guild.members.cache.delete("ben"), (c: any) => c.store.dropMadeFrom("1")]) {
     const c = cafe();
     c.say("1", "ben", "một câu đủ dài để đọc");
     c.store.addAsk({ at: NOW - HOUR, channelId: "1", userId: "ben", question: "một câu hỏi đủ dài", answer: "ừ", messageId: "1" });
@@ -138,6 +140,14 @@ test("while the AI is thinking: opted out, forgotten or deleted means no note; a
     check = (e) => { void change(c); return { verdicts: e.map((x) => ({ n: x.n, verdict: "keep" })) }; };
     expect(await writeNotes(c.ctx)).toBe(1);
     expect([c.texts("ben"), c.texts("ann").length]).toEqual([[], 1]);
+  }
+  // The same for a plain message: gone, or saying something else by now.
+  for (const change of [(c: any) => c.store.unindexMessage("1"), (c: any) => c.say("1", "ben", "câu này đã sửa rồi nha")]) {
+    const c = cafe();
+    c.say("1", "ben", "một câu đủ dài để đọc");
+    propose = noteOn("đủ dài", "nói câu rất là dài");
+    check = (e) => { change(c); return { verdicts: e.map((x) => ({ n: x.n, verdict: "keep" })) }; };
+    expect(await writeNotes(c.ctx)).toBe(0);
   }
   const c = cafe();
   c.say("1", "ben", "@bot một câu đủ dài");
@@ -161,6 +171,7 @@ test("questions from a channel the index leaves out aren't read; one person's qu
 
 test("a member list that won't load isn't an empty day: it's tried again", async () => {
   const c = cafe();
+  c.store.set("notebook.read", String(NOW - 2 * HOUR));
   c.say("1", "ben", "một câu đủ dài để đọc");
   c.guild.memberCount = 99;
   c.guild.members.fetch = async () => { throw new Error("timed out"); };
@@ -213,8 +224,10 @@ test("eight a person, those that came up longest ago go first; sixty days, anew 
 
 test("once a night at its hour; three tries when the AI fails, and that day is read the next night", async () => {
   const c = cafe();
-  c.say("1", "ben", "một câu đủ dài để đọc");
+  c.say("0", "ben", "câu này trước khi ai biết", "1", 2 * HOUR);
   c.pass(-HOUR);
+  await notebook.everyMinute!(c.ctx); // switched on: he reads from here
+  c.say("1", "ben", "một câu đủ dài để đọc", "1", -60_000);
   await notebook.everyMinute!(c.ctx);
   expect(asked).toHaveLength(0);
   c.pass(HOUR);
@@ -222,6 +235,8 @@ test("once a night at its hour; three tries when the AI fails, and that day is r
   for (let n = 0; n < 3; n++) await expect(notebook.everyMinute!(c.ctx)).rejects.toThrow("overloaded");
   await notebook.everyMinute!(c.ctx);
   expect(asked).toHaveLength(3);
+  expect(asked[0]![1]).toContain("đủ dài để đọc");
+  expect(asked[0]![1]).not.toContain("trước khi ai biết");
   c.pass(24 * HOUR);
   propose = noteOn("đủ dài", "nói một câu rất dài");
   await notebook.everyMinute!(c.ctx);
@@ -232,6 +247,10 @@ test("once a night at its hour; three tries when the AI fails, and that day is r
   c.pass(24 * HOUR);
   await notebook.everyMinute!(c.ctx);
   expect([asked.length, notebook.commands!(c.config)]).toEqual([5, []]);
+  c.say("2", "ben", "nói lúc sổ đang đóng"); // nor what was said while he was switched off
+  c.config.ai.memory.enabled = true;
+  await notebook.everyMinute!(c.ctx);
+  expect(asked).toHaveLength(5);
 });
 
 test("off by default; its settings are checked", () => {

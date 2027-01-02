@@ -8,7 +8,7 @@
 // decided without it, is: a note is only ever about the person who wrote the message it comes from, so
 // nobody gets into the book through somebody else's talk.
 
-import { ActionRowBuilder, ButtonBuilder, type ButtonInteraction, ButtonStyle, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, type ButtonInteraction, ButtonStyle, type GuildMember, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { z } from "zod";
 import { aiReady, writeJson } from "../ai.ts";
 import type { Ctx, Feature } from "../context.ts";
@@ -45,6 +45,8 @@ interface Line {
   who: string;
   at: number;
   text: string;
+  /** As it's stored, to see later whether it still says that. */
+  raw: string;
   channelId: string;
   /** Null for a question by /ask, which isn't a message. */
   messageId: string | null;
@@ -52,11 +54,20 @@ interface Line {
   answer?: string;
 }
 
+/** Whether the line is still there, word for word. */
+const still = (ctx: Ctx, l: Line) => (l.answer !== undefined || l.messageId === null ? ctx.store.stillAsked(l.who, l.at, l.raw) : ctx.store.stillSaid(l.messageId, l.raw));
+
 /** Whether a note names a member other than the one it's about: then it's about them too, and nobody asked them. Short names count with their accents, since "cá" isn't "cà". */
 function namesAnother(ctx: Ctx, text: string, aboutId: string): boolean {
   const words = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
   const has = (name: string) => words(name).trim() !== "" && (words(text).includes(words(name)) || (foldName(name).length >= 3 && ` ${foldName(text)} `.includes(` ${foldName(name)} `)));
-  return ctx.guild().members.cache.some((m) => m.id !== aboutId && !m.user.bot && [m.displayName, m.user.globalName, m.user.username].some((n) => Boolean(n) && has(n as string)));
+  const namesOf = (m: GuildMember) => [m.displayName, m.user.globalName, m.user.username].filter((n): n is string => Boolean(n));
+  const parts = (s: string) => s.normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2);
+  // Part of a name too, "Thái" of "Minh Thái", when it's written like one: with its capital.
+  const own = ctx.guild().members.cache.get(aboutId);
+  const mine = new Set((own ? namesOf(own) : []).flatMap(parts).map((w) => w.toLowerCase()));
+  const capital = new Set(parts(text).filter((w) => /^\p{Lu}/u.test(w)).map((w) => w.toLowerCase()).filter((w) => !mine.has(w)));
+  return ctx.guild().members.cache.some((m) => m.id !== aboutId && !m.user.bot && namesOf(m).some((n) => has(n) || parts(n).some((w) => capital.has(w.toLowerCase()))));
 }
 
 /** What the day's people said since `since`, where every reader of the settings' channel can read, oldest first. */
@@ -73,8 +84,8 @@ async function dayOf(ctx: Ctx, since: number, until: number): Promise<Line[]> {
     .messagesBetween(visible, since, until, 8, 4 * LINES)
     .filter((m) => mayNote(ctx, m.authorId) && !asked.has(m.messageId));
   return [
-    ...asks.map((a): Line => ({ who: a.userId, at: a.at, text: plain(a.question), channelId: a.channelId, messageId: a.messageId, answer: plain(a.answer).slice(0, 200) })),
-    ...said.map((m): Line => ({ who: m.authorId, at: m.at, text: plain(m.content), channelId: m.channelId, messageId: m.messageId })),
+    ...asks.map((a): Line => ({ who: a.userId, at: a.at, text: plain(a.question), raw: a.question, channelId: a.channelId, messageId: a.messageId, answer: plain(a.answer).slice(0, 200) })),
+    ...said.map((m): Line => ({ who: m.authorId, at: m.at, text: plain(m.content), raw: m.content, channelId: m.channelId, messageId: m.messageId })),
   ].sort((a, b) => a.at - b.at).slice(-LINES);
 }
 
@@ -135,7 +146,7 @@ export async function writeNotes(ctx: Ctx): Promise<number> {
     : [];
   const kept = fit.filter((f, i) => {
     const verdicts = ok.filter((v) => v.n === i + 1);
-    return verdicts.length === 1 && verdicts[0]?.verdict === "keep" && mayNote(ctx, f.line.who) && ctx.store.stillSaid(f.line.who, f.line.at, f.line.messageId); // they may have opted out or deleted it meanwhile
+    return verdicts.length === 1 && verdicts[0]?.verdict === "keep" && mayNote(ctx, f.line.who) && still(ctx, f.line); // they may have opted out, deleted or edited it meanwhile
   });
   ctx.store.renewNotes(again.flatMap((n) => known[n - 1]?.id ?? []), now); // first, so a full book doesn't push out a joke that just came up again
   for (const k of kept) ctx.store.addNote({ userId: k.line.who, text: k.text, channelId: k.line.channelId, messageId: k.line.messageId, at: k.line.at }, c.perPerson);
@@ -200,8 +211,13 @@ export const notebook: Feature = {
 
   async everyMinute(ctx) {
     const c = ctx.config();
-    if (!c.ai.enabled || !c.ai.memory.enabled || !c.ai.index.enabled) return;
+    if (!c.ai.enabled || !c.ai.memory.enabled || !c.ai.index.enabled) {
+      if (ctx.store.get(READ)) ctx.store.set(READ, "");
+      return;
+    }
     const now = ctx.now();
+    // He reads from when he was switched on: what was said before, nobody knew might be noted.
+    if (!ctx.store.get(READ)) ctx.store.set(READ, String(now.getTime()));
     const today = dayKey(now, c.timeZone);
     if (hourIn(now, c.timeZone) !== c.ai.memory.hour || ctx.store.get(DONE) === today || !aiReady(ctx)) return;
     const [day, n] = (ctx.store.get(TRIES) ?? "").split(" ");

@@ -264,8 +264,7 @@ export class Store {
   }
 
   unindexMessage(messageId: string) {
-    this.dropNotesFrom(messageId); // what's taken back isn't remembered either
-    this.db.query("DELETE FROM asks WHERE message_id = ?1").run(messageId);
+    this.dropMadeFrom(messageId); // what's taken back isn't remembered either
     const old = this.db.query<{ r: number }, [string]>("SELECT fts_rowid AS r FROM msg_rows WHERE message_id = ?1").get(messageId);
     if (!old) return;
     this.db.query("DELETE FROM msg_fts WHERE rowid = ?1").run(old.r);
@@ -529,10 +528,14 @@ export class Store {
     this.db.query("DELETE FROM notes WHERE user_id = ?1 AND id NOT IN (SELECT id FROM notes WHERE user_id = ?1 ORDER BY fresh DESC, id DESC LIMIT ?2)").run(n.userId, most);
   }
 
-  /** Whether what someone said is still there: not deleted, and not forgotten on their wish. */
-  stillSaid(userId: string, at: number, messageId: string | null): boolean {
-    if (messageId === null) return this.db.query("SELECT 1 FROM asks WHERE user_id = ?1 AND at = ?2 LIMIT 1").get(userId, at) !== null;
-    return this.db.query("SELECT 1 FROM msg_rows WHERE message_id = ?1 UNION SELECT 1 FROM asks WHERE message_id = ?1 LIMIT 1").get(messageId) !== null;
+  /** Whether a question to him is still there, word for word: not deleted, edited, or forgotten on their wish. */
+  stillAsked(userId: string, at: number, question: string): boolean {
+    return this.db.query("SELECT 1 FROM asks WHERE user_id = ?1 AND at = ?2 AND question = ?3 LIMIT 1").get(userId, at, question) !== null;
+  }
+
+  /** The same for a message. */
+  stillSaid(messageId: string, content: string): boolean {
+    return this.db.query("SELECT 1 FROM msg_rows r JOIN msg_fts f ON f.rowid = r.fts_rowid WHERE r.message_id = ?1 AND f.content = ?2 LIMIT 1").get(messageId, content) !== null;
   }
 
   /** These people's notes, oldest first. */
@@ -548,8 +551,10 @@ export class Store {
     else this.db.query("DELETE FROM notes WHERE user_id = ?1 AND id = ?2").run(userId, id);
   }
 
-  dropNotesFrom(messageId: string) {
+  /** What was made from a message that's deleted or says something else now: its notes, and the question it asked him. */
+  dropMadeFrom(messageId: string) {
     this.db.query("DELETE FROM notes WHERE message_id = ?1").run(messageId);
+    this.db.query("DELETE FROM asks WHERE message_id = ?1").run(messageId);
   }
 
   /** Notes that came up again start their time anew. */

@@ -705,7 +705,7 @@ export async function answerFor(ctx: Ctx, q: Question): Promise<{ answer: string
   const answer = untagged(text, q.userId);
   // Nothing but citations is no answer. Kept, it would be an empty turn in the next conversation, which the model refuses.
   if (!uncited(answer)) throw new Error("an empty answer");
-  if (!ctx.store.isOptedOut(q.userId)) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer, messageId: q.chat?.messageId ?? null });
+  if (!ctx.store.isOptedOut(q.userId) && !(q.chat && takenBack.has(q.chat.messageId))) ctx.store.addAsk({ at: ctx.now().getTime(), channelId: q.channelId, userId: q.userId, question: plainQuestion || "(only tagged you)", answer, messageId: q.chat?.messageId ?? null });
   const cited = [...new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].filter((n) => refs.list[n - 1]).slice(0, 10);
   const sources = cited.map((n) => {
     const h = refs.list[n - 1]!;
@@ -737,6 +737,14 @@ const JUST_MS = 10 * 60_000;
 
 /** What counts as calling the bot: its own tag, or that of its role of the same name, which Discord's list may pick. */
 const tagsOf = (ctx: Ctx): string[] => [ctx.client.user.id, ctx.guild().members.me?.roles.botRole?.id].filter((id): id is string => Boolean(id));
+
+/** Messages deleted or edited a while ago: a question may be taken back while he's still thinking about it, and then isn't kept. */
+const takenBack = new Set<string>();
+function takeBack(ctx: Ctx, messageId: string): void {
+  ctx.store.dropMadeFrom(messageId);
+  takenBack.add(messageId);
+  if (takenBack.size > 1000) takenBack.delete(takenBack.values().next().value as string);
+}
 
 /** The bot's own chat replies, so an answer to one goes on with the conversation without a tag. */
 const said = new Set<string>();
@@ -879,9 +887,12 @@ export const barista: Feature = {
     });
     ctx.client.on(Events.MessageUpdate, (_old, m) => {
       if (!m.partial) keep(ctx, m);
-      if (m.editedTimestamp) ctx.store.dropNotesFrom(m.id); // made from what it said before
+      if (m.editedTimestamp) takeBack(ctx, m.id);
     });
-    ctx.client.on(Events.MessageDelete, (m: Message | PartialMessage) => ctx.store.unindexMessage(m.id));
+    ctx.client.on(Events.MessageDelete, (m: Message | PartialMessage) => {
+      ctx.store.unindexMessage(m.id);
+      takeBack(ctx, m.id);
+    });
   },
 
   async sync(ctx) {
