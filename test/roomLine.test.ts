@@ -7,7 +7,7 @@ import { server } from "./fakeServer.ts";
 
 const MINUTE = 60_000;
 const NINE = Date.UTC(2026, 11, 28, 14); // 21:00 in Vietnam
-const WORDS = { enabled: true, text: "{drinks}, ngồi từ {since}", more: "+{n} ly", late: { from: 2, to: 6, text: "{drinks}, chưa ai chịu về" } };
+const WORDS = { enabled: true, text: "{drinks}, ngồi từ {since}", more: "+{n} ly", late: { from: 2, to: 6, text: "{drinks}, chưa ai chịu về" }, crowd: { people: 0, text: "đông quá, kê thêm ghế rồi, {drinks}" } };
 const COFFEE = "☕ Cà phê sữa đá";
 const TEA = "🧋 Trà sữa";
 
@@ -90,6 +90,15 @@ test("the text: two drinks by name, the rest counted, no emoji; the late words b
   expect(["22:59", "23:00", "02:59", "03:00"].map((t) => lineFor(night, [TEA], at("21:00"), at(t), "Asia/Ho_Chi_Minh")!.endsWith("chịu về"))).toEqual([false, true, true, false]);
   expect(say(["☕"])).toStartWith("1 ☕");
   expect(say(["x".repeat(900)])!.length).toBe(500);
+});
+
+test("a crowd's line beats the late one, and stands without cups, comma and all", () => {
+  const at = (time: string) => new Date(`2026-12-28T${time}:00+07:00`);
+  const say = (drinks: string[], now: string, words = WORDS.crowd.text) => lineFor({ ...WORDS, crowd: { people: 5, text: words } }, drinks, at("21:00"), at(now), "Asia/Ho_Chi_Minh", true);
+  expect(say([COFFEE, TEA, COFFEE], "22:00")).toBe("đông quá, kê thêm ghế rồi, 2 cà phê sữa đá, 1 trà sữa");
+  expect(say([COFFEE], "03:00")).toBe("đông quá, kê thêm ghế rồi, 1 cà phê sữa đá");
+  expect(say([], "22:00")).toBe("đông quá, kê thêm ghế rồi");
+  expect(say([], "22:00", "đông, {drinks}, từ {since}")).toBe("đông, từ 21h");
 });
 
 test("whether it may write: over nothing or itself, once a minute, never over a person or after being wiped", () => {
@@ -469,6 +478,92 @@ test("a line it may no longer take away is said once, and one that failed is tri
   expect(music.lines.get("9")).toStartWith("1 trà sữa");
 });
 
+/** Two people here are a crowd, so the café's two will do. */
+const crowd = (people = 2) => {
+  const c = cafe();
+  c.config.roomLine.crowd = { ...WORDS.crowd, people };
+  return c;
+};
+
+test("one more stool: at once from so many people on, and over only after five minutes with fewer", async () => {
+  const c = crowd();
+  c.go("ben", "9");
+  c.go("bot", "9"); // no stool for a bot
+  await c.rounds(3);
+  expect(c.writes).toEqual([]);
+  c.go("ann", "9");
+  await c.rounds();
+  expect(c.lines.get("9")).toBe("đông quá, kê thêm ghế rồi");
+  c.order("ben");
+  await c.rounds(7);
+  expect(c.lines.get("9")).toBe("đông quá, kê thêm ghế rồi, 1 cà phê sữa đá");
+  for (let n = 0; n < 3; n++) { // a connection that keeps dropping
+    c.go("ann", null);
+    await c.rounds(29);
+    c.go("ann", "9");
+    await c.rounds();
+  }
+  expect(c.writes).toHaveLength(2);
+  c.go("ann", null);
+  await c.rounds(30);
+  expect(c.lines.get("9")).toStartWith("đông quá");
+  await c.rounds();
+  expect(c.lines.get("9")).toBe("1 cà phê sữa đá, ngồi từ 21h");
+});
+
+test("a crowd that thinned out without a drink leaves no line; a person's own line beats a crowd; switching the crowd off ends it", async () => {
+  const c = crowd();
+  c.go("ben", "9");
+  c.go("ann", "9");
+  await c.rounds(2);
+  c.go("ann", null);
+  await c.rounds(33);
+  expect(c.lines.has("9")).toBe(false);
+  expect(c.writes.map((w) => w[1])).toEqual(["đông quá, kê thêm ghế rồi", null]);
+  c.line("9", "leo rank");
+  c.go("ann", "9");
+  await c.rounds(9);
+  expect(c.lines.get("9")).toBe("leo rank");
+  c.line("9", null);
+  await c.rounds();
+  expect(c.lines.get("9")).toBe("đông quá, kê thêm ghế rồi");
+  c.config.roomLine.crowd.people = 0;
+  await c.rounds(9);
+  expect(c.lines.has("9")).toBe(false);
+  const three = crowd(3);
+  three.go("ben", "9");
+  three.go("ann", "9");
+  await three.rounds(9);
+  expect(three.writes).toEqual([]);
+});
+
+test("a crowd in a room says nothing of drinks its readers couldn't see ordered; a restart doesn't end it", async () => {
+  const c = crowd();
+  c.go("ben", "9");
+  c.go("ann", "9");
+  c.order("ann", COFFEE, "3");
+  await c.rounds();
+  expect(c.lines.get("9")).toBe("đông quá, kê thêm ghế rồi");
+  c.go("ann", null);
+  await c.rounds(6);
+  c.start();
+  await c.rounds(20);
+  expect(c.lines.get("9")).toBe("đông quá, kê thêm ghế rồi");
+});
+
+test("switched on again later: Discord's own start of the evening, not the moment it was switched on", async () => {
+  const c = cafe();
+  await c.rounds();
+  c.config.roomLine.enabled = false;
+  await c.rounds();
+  c.go("ben", "9");
+  c.pass(30 * MINUTE);
+  c.config.roomLine.enabled = true;
+  c.order("ben");
+  await c.rounds(3);
+  expect(c.lines.get("9")).toMatch(/ngồi từ 21h$/);
+});
+
 test("the same words two evenings in a row are the second evening's own; while Discord fails, taking a line away is tried once a minute", async () => {
   const c = cafe();
   c.config.roomLine.text = "{drinks}";
@@ -675,6 +770,6 @@ test("odd things kept from before don't stop it, and what's kept doesn't grow", 
 test("off by default; its settings are checked", () => {
   const read = (line: unknown) => () => parseConfig({ guildId: "100000000000000000", roomLine: line });
   expect(parseConfig({ guildId: "100000000000000000" }).roomLine.enabled).toBe(false);
-  for (const bad of [null, { text: "hi" }, { more: "" }, { late: null }, { late: { from: 24 } }, { late: { to: 1.5 } }, { late: { text: 5 } }]) expect(read(bad)).toThrow("roomLine");
+  for (const bad of [null, { text: "hi" }, { more: "" }, { late: null }, { late: { from: 24 } }, { late: { to: 1.5 } }, { late: { text: 5 } }, { crowd: null }, { crowd: { people: 1 } }, { crowd: { people: 2.5 } }, { crowd: { text: "hi" } }]) expect(read(bad)).toThrow("roomLine");
   expect(read({ text: "{drinks}" })).not.toThrow();
 });
