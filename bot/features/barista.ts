@@ -264,6 +264,7 @@ export function selfKnowledge(ctx: Ctx): string {
     c.voiceRooms.enabled && c.voiceRooms.lobbyChannelId && `joining <#${c.voiceRooms.lobbyChannelId}>: a voice room of one's own; whoever opens one may rename it and move or mute people in it by hand`,
     c.gameRoles.enabled && `<#${c.gameRoles.channelId}>: pick games to be pinged for`,
     c.ai.index.enabled && "/forget-me and /remember-me: whether you keep someone's messages",
+    c.ai.memory.enabled && "/so-tay: the few notes you've begun to write about someone, for themselves alone to read, erase or opt out of. You can't look into the notebook while talking yet",
   ].filter(Boolean);
   const alone = [
     c.beans.enabled && `count ${c.voice.enabled ? "voice time and " : ""}messages into beans, and give the café ranks`,

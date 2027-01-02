@@ -340,6 +340,13 @@
         "gone": "Trễ rồi, nói lại đi."
       }
     },
+    "memory": {
+      "enabled": false,
+      "channelId": "100000000000000014",
+      "perPerson": 8,
+      "days": 60,
+      "hour": 5
+    },
     "index": {
       "enabled": true,
       "excludeChannels": [],

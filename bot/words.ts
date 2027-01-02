@@ -189,6 +189,13 @@ export const VI: Record<string, string> = {
   "moon": "mặt trăng",
   "checks": "ca rô",
   "The week in voice at the café, knitted: a lane and a motif for each member": "Một tuần ngồi voice ở quán, đan thành khăn: mỗi người một dải với một hoa văn",
+  "What the notebook says about you: read it, erase it, or stay out of it": "Sổ tay của chú ghi gì về bạn: coi, xóa, hoặc khỏi ghi luôn",
+  "Erase all": "Xóa hết",
+  "📓 You may write about me again": "📓 Cho chú ghi lại",
+  "🚫 Don't write about me": "🚫 Đừng ghi tui",
+  "📓 You're not in the notebook, and nothing new is written about you.": "📓 Bạn không có trong sổ, chú cũng không ghi gì mới về bạn.",
+  "📓 What's in the notebook about you. Only you see this.": "📓 Sổ tay ghi về bạn. Chỉ mình bạn thấy cái này.",
+  "📓 Nothing in the notebook about you.": "📓 Sổ chưa ghi gì về bạn.",
 };
 
 /** A fixed text in the language of the settings, its {places} filled in. */

@@ -89,6 +89,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS orders (at INTEGER NOT NULL, by_id TEXT NOT NULL, for_id TEXT NOT NULL, drink TEXT NOT NULL, channel_id TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS orders_at ON orders (at);
       CREATE TABLE IF NOT EXISTS optout (user_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, channel_id TEXT NOT NULL, message_id TEXT, at INTEGER NOT NULL, fresh INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS notes_user ON notes (user_id);
       CREATE TABLE IF NOT EXISTS asks (at INTEGER NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS asks_channel ON asks (channel_id, at);
       CREATE TABLE IF NOT EXISTS valorant_matches (
@@ -239,6 +241,7 @@ export class Store {
       this.db.query("DELETE FROM msg_fts WHERE author_id = ?1").run(userId);
       this.db.exec("DELETE FROM msg_rows WHERE fts_rowid NOT IN (SELECT rowid FROM msg_fts)");
       this.db.query("DELETE FROM asks WHERE user_id = ?1").run(userId); // what they asked the bot, too
+      this.dropNotes(userId);
     } else {
       this.db.query("DELETE FROM optout WHERE user_id = ?1").run(userId);
     }
@@ -260,6 +263,7 @@ export class Store {
   }
 
   unindexMessage(messageId: string) {
+    this.db.query("DELETE FROM notes WHERE message_id = ?1").run(messageId); // what's taken back isn't remembered either
     const old = this.db.query<{ r: number }, [string]>("SELECT fts_rowid AS r FROM msg_rows WHERE message_id = ?1").get(messageId);
     if (!old) return;
     this.db.query("DELETE FROM msg_fts WHERE rowid = ?1").run(old.r);
@@ -498,6 +502,50 @@ export class Store {
       .all(channelId, sinceMs, limit)
       .reverse()
       .map((r) => ({ at: r.at, userId: r.user_id, question: r.question, answer: r.answer }));
+  }
+
+  asksBetween(fromMs: number, toMs: number): { at: number; channelId: string; userId: string; question: string; answer: string }[] {
+    return this.db.query<{ at: number; channelId: string; userId: string; question: string; answer: string }, [number, number]>("SELECT at, channel_id AS channelId, user_id AS userId, question, answer FROM asks WHERE at >= ?1 AND at < ?2 ORDER BY at").all(fromMs, toMs);
+  }
+
+  // ---- the notebook (features/notebook.ts)
+
+  /** What was written in these channels in a time, without the shortest messages, the latest `limit`, newest first. */
+  messagesBetween(within: Iterable<string>, fromMs: number, toMs: number, minLength: number, limit: number): IndexEntry[] {
+    return this.db
+      .query<{ message_id: string; channel_id: string; author_id: string; author: string; at: number; content: string }, (string | number)[]>(
+        `SELECT message_id, channel_id, author_id, author, at, content FROM msg_fts WHERE ${WITHIN} AND CAST(at AS INTEGER) >= ? AND CAST(at AS INTEGER) < ? AND length(content) >= ? ORDER BY CAST(at AS INTEGER) DESC LIMIT ?`,
+      )
+      .all(JSON.stringify([...within]), fromMs, toMs, minLength, limit)
+      .map((r) => ({ messageId: r.message_id, channelId: r.channel_id, authorId: r.author_id, author: r.author, at: Number(r.at), content: r.content }));
+  }
+
+  /** Writes a note down; someone with more than `most` loses those that came up longest ago. */
+  addNote(n: { userId: string; text: string; channelId: string; messageId: string | null; at: number }, most: number) {
+    this.db.query("INSERT INTO notes (user_id, text, channel_id, message_id, at, fresh) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").run(n.userId, n.text, n.channelId, n.messageId, n.at);
+    this.db.query("DELETE FROM notes WHERE user_id = ?1 AND id NOT IN (SELECT id FROM notes WHERE user_id = ?1 ORDER BY fresh DESC, id DESC LIMIT ?2)").run(n.userId, most);
+  }
+
+  /** These people's notes, oldest first. */
+  notesOf(userIds: string[]): { id: number; userId: string; text: string; channelId: string; messageId: string | null; at: number; fresh: number }[] {
+    return this.db
+      .query<{ id: number; userId: string; text: string; channelId: string; messageId: string | null; at: number; fresh: number }, [string]>("SELECT id, user_id AS userId, text, channel_id AS channelId, message_id AS messageId, at, fresh FROM notes WHERE user_id IN (SELECT value FROM json_each(?1)) ORDER BY at, id")
+      .all(JSON.stringify(userIds));
+  }
+
+  /** Erases one of somebody's notes, or all of them. */
+  dropNotes(userId: string, id?: number) {
+    if (id === undefined) this.db.query("DELETE FROM notes WHERE user_id = ?1").run(userId);
+    else this.db.query("DELETE FROM notes WHERE user_id = ?1 AND id = ?2").run(userId, id);
+  }
+
+  /** Notes that came up again start their time anew. */
+  renewNotes(ids: number[], at: number) {
+    for (const id of ids) this.db.query("UPDATE notes SET fresh = ?2 WHERE id = ?1").run(id, at);
+  }
+
+  expireNotes(beforeMs: number) {
+    this.db.query("DELETE FROM notes WHERE fresh < ?1").run(beforeMs);
   }
 
   addTopic(text: string, at: number) {
